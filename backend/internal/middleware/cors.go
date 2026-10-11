@@ -20,6 +20,7 @@ func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 				}
 				writer.Header().Add("Vary", "Origin")
 				writer.Header().Set("Access-Control-Allow-Origin", origin)
+				writer.Header().Set("Access-Control-Allow-Credentials", "true")
 			}
 			if request.Method == http.MethodOptions {
 				if origin == "" {
@@ -27,7 +28,7 @@ func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 					return
 				}
 				writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-				writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Upgrade, Connection")
+				writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, Upgrade, Connection")
 				writer.Header().Set("Access-Control-Max-Age", "300")
 				writer.WriteHeader(http.StatusNoContent)
 				return

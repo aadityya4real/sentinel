@@ -1,8 +1,9 @@
-﻿// Package database manages Sentinel's PostgreSQL connection and schema migrations.
+// Package database manages Sentinel's PostgreSQL connection and schema migrations.
 package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -18,7 +19,9 @@ type Database struct {
 func New(ctx context.Context, connectionString string) (*Database, error) {
 	cfg, err := pgxpool.ParseConfig(connectionString)
 	if err != nil {
-		return nil, fmt.Errorf("parse PostgreSQL configuration: %w", err)
+		// pgx includes the supplied connection string in parse errors, which may
+		// contain a password. Return a safe diagnostic without the raw DSN.
+		return nil, errors.New("parse PostgreSQL configuration: invalid connection string")
 	}
 
 	cfg.MaxConns = 10
@@ -50,4 +53,3 @@ func (d *Database) Close() {
 func (d *Database) Ping(ctx context.Context) error {
 	return d.Pool.Ping(ctx)
 }
-

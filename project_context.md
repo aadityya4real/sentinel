@@ -1,6 +1,6 @@
 # SENTINEL project context
 
-Sentinel is an infrastructure monitoring MVP for collecting host metrics and immutable infrastructure events, inspecting recent and historical state, replaying event timelines, and requesting AI incident analysis.
+SENTINEL collects host metrics and immutable infrastructure events, exposes current and historical state, replays event timelines, and supports optional on-demand AI incident analysis.
 
 ## Runtime architecture
 

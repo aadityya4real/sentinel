@@ -11,81 +11,108 @@ import (
 	"go.uber.org/zap"
 )
 
-const (
-	broadcastBufferSize = 256
-	registerBufferSize  = 16
-)
+const broadcastBufferSize = 256
 
-// Hub fans out published metrics to every connected client. It is safe for
-// concurrent use by any number of publishers and subscribers.
+// Hub fans out published metrics to every connected client. It owns its run
+// goroutine and client pumps, and Close waits for all of them to stop.
 type Hub struct {
-	register   chan *Client
-	unregister chan *Client
-	broadcast  chan []byte
+	broadcast chan []byte
+	stop      chan struct{}
+	done      chan struct{}
 
-	mu         sync.RWMutex
-	clients    map[*Client]struct{}
+	mu          sync.RWMutex
+	clients     map[*Client]struct{}
 	clientCount atomic.Int64
+	clientsWG   sync.WaitGroup
+	closeOnce   sync.Once
 
-	log     *zap.Logger
-	closed  atomic.Bool
+	log    *zap.Logger
+	closed atomic.Bool
 }
 
-// NewHub creates a broadcast hub. Call Run to start the fan-out goroutine.
+// NewHub creates a broadcast hub and starts its fan-out goroutine.
 func NewHub(logger *zap.Logger) *Hub {
-	return &Hub{
-		register:   make(chan *Client, registerBufferSize),
-		unregister: make(chan *Client, registerBufferSize),
-		broadcast:  make(chan []byte, broadcastBufferSize),
-		clients:    make(map[*Client]struct{}),
-		log:        logger,
+	hub := &Hub{
+		broadcast: make(chan []byte, broadcastBufferSize),
+		stop:      make(chan struct{}),
+		done:      make(chan struct{}),
+		clients:   make(map[*Client]struct{}),
+		log:       logger,
 	}
+	go hub.run()
+	return hub
 }
 
-// Run processes register, unregister, and broadcast events until ctx is cancelled.
-func (h *Hub) Run(ctx context.Context) {
+func (h *Hub) run() {
+	defer close(h.done)
 	for {
 		select {
-		case client := <-h.register:
-			h.mu.Lock()
-			h.clients[client] = struct{}{}
-			h.mu.Unlock()
-			h.clientCount.Store(int64(len(h.clients)))
-			h.log.Debug("websocket client registered", zap.Int64("clients", h.clientCount.Load()))
+		case <-h.stop:
+			return
+		default:
+		}
 
-		case client := <-h.unregister:
-			h.mu.Lock()
-			if _, ok := h.clients[client]; ok {
-				delete(h.clients, client)
-				close(client.send)
-			}
-			h.mu.Unlock()
-			h.clientCount.Store(int64(len(h.clients)))
-			h.log.Debug("websocket client unregistered", zap.Int64("clients", h.clientCount.Load()))
-
+		select {
+		case <-h.stop:
+			return
 		case message := <-h.broadcast:
 			h.mu.RLock()
 			for client := range h.clients {
 				select {
 				case client.send <- message:
 				default:
-					// Client buffer full — drop this message for this client
-					// rather than blocking the whole fan-out. Slow clients get
-					// eventually reaped by the heartbeat/ping check.
+					// Drop updates for a slow client instead of blocking all clients.
 				}
 			}
 			h.mu.RUnlock()
-
-		case <-ctx.Done():
-			h.log.Info("websocket hub shutting down")
-			return
 		}
 	}
 }
 
-// Publish serializes and broadcasts a metric snapshot to all subscribers.
-// It is non-blocking: if the broadcast buffer is full the message is dropped
-// so that the caller (the collector) is never stalled by slow consumers.
+// Register adds a connection and starts its read and write pumps. It returns
+// false once shutdown has begun.
+func (h *Hub) Register(client *Client) bool {
+	h.mu.Lock()
+	if h.closed.Load() {
+		h.mu.Unlock()
+		return false
+	}
+	if _, exists := h.clients[client]; exists {
+		h.mu.Unlock()
+		return true
+	}
+	h.clients[client] = struct{}{}
+	h.clientCount.Store(int64(len(h.clients)))
+	h.clientsWG.Add(2)
+	h.mu.Unlock()
+
+	client.watchSession()
+	h.log.Debug("websocket client registered", zap.Int64("clients", h.clientCount.Load()))
+	go func() {
+		defer h.clientsWG.Done()
+		client.writePump()
+	}()
+	go func() {
+		defer h.clientsWG.Done()
+		client.readPump()
+	}()
+	return true
+}
+
+// Unregister removes a connection and closes its outbound queue once.
+func (h *Hub) Unregister(client *Client) {
+	h.mu.Lock()
+	if _, exists := h.clients[client]; exists {
+		delete(h.clients, client)
+		close(client.send)
+		h.clientCount.Store(int64(len(h.clients)))
+		h.log.Debug("websocket client unregistered", zap.Int64("clients", h.clientCount.Load()))
+	}
+	h.mu.Unlock()
+}
+
+// Publish serializes and broadcasts a metric snapshot without waiting for
+// consumers. Messages may be dropped when the shared queue is full.
 func (h *Hub) Publish(ctx context.Context, metrics agent.Metrics) error {
 	if h.closed.Load() {
 		return nil
@@ -99,6 +126,7 @@ func (h *Hub) Publish(ctx context.Context, metrics agent.Metrics) error {
 	}
 	select {
 	case h.broadcast <- payload:
+	case <-h.stop:
 	case <-ctx.Done():
 	default:
 		h.log.Debug("broadcast buffer full, dropping metric", zap.String("hostname", metrics.Hostname))
@@ -109,17 +137,21 @@ func (h *Hub) Publish(ctx context.Context, metrics agent.Metrics) error {
 // ClientCount returns the current number of connected clients.
 func (h *Hub) ClientCount() int { return int(h.clientCount.Load()) }
 
-// Close shuts down the hub. Subsequent Publish calls are no-ops.
+// Close stops the fan-out goroutine and every client pump. It is safe to call
+// more than once.
 func (h *Hub) Close() {
-	if !h.closed.CompareAndSwap(false, true) {
-		return
-	}
-	h.mu.Lock()
-	for client := range h.clients {
-		close(client.send)
-		delete(h.clients, client)
-	}
-	h.clients = make(map[*Client]struct{})
-	h.mu.Unlock()
-	h.clientCount.Store(0)
+	h.closeOnce.Do(func() {
+		h.closed.Store(true)
+		close(h.stop)
+		h.mu.Lock()
+		for client := range h.clients {
+			close(client.send)
+			_ = client.conn.Close()
+			delete(h.clients, client)
+		}
+		h.clientCount.Store(0)
+		h.mu.Unlock()
+	})
+	<-h.done
+	h.clientsWG.Wait()
 }

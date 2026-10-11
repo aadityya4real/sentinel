@@ -17,27 +17,65 @@ const (
 
 // Client represents a single connected WebSocket subscriber.
 type Client struct {
-	hub   *Hub
-	conn  *websocket.Conn
-	send  chan []byte
-	log   *zap.Logger
+	hub               *Hub
+	conn              *websocket.Conn
+	send              chan []byte
+	log               *zap.Logger
+	sessionTimer      *time.Timer
+	sessionRevocation <-chan struct{}
+	done              chan struct{}
+}
+
+// SessionLifetime couples an upgraded socket to the authenticated session that opened it.
+type SessionLifetime struct {
+	ExpiresAt time.Time
+	Revoked   <-chan struct{}
 }
 
 // newClient wires a connection to the hub and returns an unregistered client.
-func newClient(hub *Hub, conn *websocket.Conn, logger *zap.Logger) *Client {
-	return &Client{
+func newClient(hub *Hub, conn *websocket.Conn, logger *zap.Logger, lifetime ...SessionLifetime) *Client {
+	client := &Client{
 		hub:  hub,
 		conn: conn,
 		send: make(chan []byte, sendBufferSize),
 		log:  logger,
+		done: make(chan struct{}),
 	}
+	if len(lifetime) > 0 {
+		client.sessionRevocation = lifetime[0].Revoked
+		if !lifetime[0].ExpiresAt.IsZero() {
+			if delay := time.Until(lifetime[0].ExpiresAt); delay > 0 {
+				client.sessionTimer = time.AfterFunc(delay, func() { _ = conn.Close() })
+			} else {
+				_ = conn.Close()
+			}
+		}
+	}
+	return client
+}
+
+func (c *Client) watchSession() {
+	if c.sessionRevocation == nil {
+		return
+	}
+	go func() {
+		select {
+		case <-c.sessionRevocation:
+			_ = c.conn.Close()
+		case <-c.done:
+		}
+	}()
 }
 
 // readPump drains incoming messages (clients do not send meaningful payloads)
 // and enforces the pong deadline so dead connections are reaped.
 func (c *Client) readPump() {
 	defer func() {
-		c.hub.unregister <- c
+		close(c.done)
+		if c.sessionTimer != nil {
+			c.sessionTimer.Stop()
+		}
+		c.hub.Unregister(c)
 		_ = c.conn.Close()
 	}()
 	c.conn.SetReadLimit(maxMessageSize)

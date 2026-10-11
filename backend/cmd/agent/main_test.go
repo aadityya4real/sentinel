@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -68,6 +70,43 @@ func TestPostMetricsSendsValidatedJSON(t *testing.T) {
 	}
 }
 
+func TestPostMetricsDoesNotFollowRedirectWithBearerToken(t *testing.T) {
+	var redirected atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		redirected.Store(true)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer target.Close()
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer source.Close()
+
+	err := postMetrics(context.Background(), newAPIClient(), source.URL, "test-agent-token-32-characters-long", validAgentMetrics())
+	var responseErr *apiResponseError
+	if !errors.As(err, &responseErr) || responseErr.statusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("postMetrics() error = %v, want redirect response", err)
+	}
+	if redirected.Load() {
+		t.Fatal("agent followed a redirect with its bearer token")
+	}
+}
+
+func TestPostMetricsRedactsBearerTokenFromErrorBody(t *testing.T) {
+	const token = "test-agent-token-32-characters-long"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, r.Header.Get("Authorization"), http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	err := postMetrics(context.Background(), newAPIClient(), server.URL, token, validAgentMetrics())
+	if err == nil {
+		t.Fatal("postMetrics() error = nil, want server error")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatal("agent error diagnostic exposed the bearer token")
+	}
+}
+
 func TestCollectAndSendRetriesServerErrors(t *testing.T) {
 	attempts := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -102,6 +141,35 @@ func TestCollectAndSendDoesNotRetryClientErrors(t *testing.T) {
 	}
 	if attempts != 1 {
 		t.Fatalf("request attempts = %d, want 1", attempts)
+	}
+}
+
+func TestCollectAndSendStopsRetryBackoffOnShutdown(t *testing.T) {
+	responseSent := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "temporary", http.StatusServiceUnavailable)
+		close(responseSent)
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		result <- collectAndSend(ctx, fixedCollector{metrics: validAgentMetrics()}, server.Client(), server.URL, "test-agent-token-32-characters-long")
+	}()
+	select {
+	case <-responseSent:
+		cancel()
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("agent did not make its initial request")
+	}
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("collectAndSend() error=%v, want cancellation", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("agent retry did not stop after shutdown")
 	}
 }
 

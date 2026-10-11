@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,6 +18,7 @@ import (
 )
 
 const startupTimeout = 15 * time.Second
+const httpShutdownTimeout = 20 * time.Second
 
 // App owns the long-lived dependencies and HTTP server for the Sentinel process.
 type App struct {
@@ -80,30 +82,49 @@ func (a *App) Run() error {
 	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		a.cleanup()
+		return err
+	}
+	return serveHTTP(shutdownCtx, httpServer, listener, a.log, a.cleanup)
+}
+
+func serveHTTP(ctx context.Context, httpServer *http.Server, listener net.Listener, logger *zap.Logger, cleanup func()) error {
+	return serveHTTPWithTimeout(ctx, httpServer, listener, logger, cleanup, httpShutdownTimeout)
+}
+
+func serveHTTPWithTimeout(ctx context.Context, httpServer *http.Server, listener net.Listener, logger *zap.Logger, cleanup func(), timeout time.Duration) error {
+	defer cleanup()
 	serverErrors := make(chan error, 1)
 	go func() {
-		a.log.Info("Sentinel server starting", zap.String("address", addr))
-		serverErrors <- httpServer.ListenAndServe()
+		logger.Info("Sentinel server starting", zap.String("address", listener.Addr().String()))
+		serverErrors <- httpServer.Serve(listener)
 	}()
 
 	select {
 	case err := <-serverErrors:
-		if !errors.Is(err, http.ErrServerClosed) {
-			a.cleanup()
-			return err
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
 		}
-	case <-shutdownCtx.Done():
-		a.log.Info("shutdown signal received")
+		return err
+	case <-ctx.Done():
+		logger.Info("shutdown signal received")
 	}
 
-	gracefulCtx, cancelGraceful := context.WithTimeout(context.Background(), 20*time.Second)
+	gracefulCtx, cancelGraceful := context.WithTimeout(context.Background(), timeout)
 	defer cancelGraceful()
+	var shutdownErr error
 	if err := httpServer.Shutdown(gracefulCtx); err != nil {
-		a.log.Error("graceful HTTP shutdown", zap.Error(err))
+		shutdownErr = err
+		logger.Error("graceful HTTP shutdown; forcing remaining connections closed", zap.Error(err))
+		_ = httpServer.Close()
 	}
 
-	a.cleanup()
-	return nil
+	if err := <-serverErrors; !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return shutdownErr
 }
 
 // cleanup releases all owned infrastructure connections. Safe to call multiple times.

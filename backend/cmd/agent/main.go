@@ -47,7 +47,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "configure API authentication: SENTINEL_API_TOKEN is required")
 		os.Exit(1)
 	}
-	client := &http.Client{Timeout: requestTimeout}
+	client := newAPIClient()
 
 	if err := collectAndSend(ctx, collector, client, endpoint, token); err != nil {
 		log.Printf("send metrics: %v", err)
@@ -65,6 +65,16 @@ func main() {
 				log.Printf("send metrics: %v", err)
 			}
 		}
+	}
+}
+
+func newAPIClient() *http.Client {
+	return &http.Client{
+		Timeout: requestTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			// The bearer token is scoped to the configured API endpoint only.
+			return http.ErrUseLastResponse
+		},
 	}
 }
 
@@ -152,7 +162,11 @@ func postMetrics(ctx context.Context, client *http.Client, endpoint, token strin
 	defer response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		message, _ := io.ReadAll(io.LimitReader(response.Body, 4*1024))
-		return &apiResponseError{statusCode: response.StatusCode, message: strings.TrimSpace(string(message))}
+		diagnostic := strings.TrimSpace(string(message))
+		if token != "" {
+			diagnostic = strings.ReplaceAll(diagnostic, token, "[redacted]")
+		}
+		return &apiResponseError{statusCode: response.StatusCode, message: diagnostic}
 	}
 	_, _ = io.Copy(io.Discard, response.Body)
 

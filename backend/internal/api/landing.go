@@ -5,14 +5,14 @@ import (
 	"net/http"
 )
 
-// landingHandler serves a self-contained HTML overview of the Sentinel API.
+// landingHandler serves a self-contained HTML overview of the SENTINEL API.
 func landingHandler(version string) http.HandlerFunc {
 	body := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sentinel</title>
+  <title>SENTINEL</title>
   <style>
     body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 3rem 1rem; }
     .container { max-width: 720px; margin: 0 auto; }
@@ -29,9 +29,9 @@ func landingHandler(version string) http.HandlerFunc {
 </head>
 <body>
   <div class="container">
-    <h1>Sentinel Infrastructure Event Intelligence Platform</h1>
+    <h1>SENTINEL Infrastructure Event Intelligence Platform</h1>
     <div class="version">Version %s</div>
-    <p class="lead">Real-time infrastructure monitoring, event replay, and AI-driven incident analysis.</p>
+    <p class="lead">Host telemetry, infrastructure event replay, and optional on-demand AI incident analysis.</p>
     <h2>Available API Endpoints</h2>
     <ul>
       <li><code>GET</code>&nbsp;&nbsp;<a href="/api/v1/health">/api/v1/health</a> &mdash; Infrastructure health</li>

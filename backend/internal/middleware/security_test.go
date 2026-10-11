@@ -57,6 +57,11 @@ func TestCORSAllowsConfiguredOriginAndRejectsUnknownOrigin(t *testing.T) {
 		if got := response.Header().Get("Access-Control-Allow-Origin"); got != test.allowHeader {
 			t.Fatalf("allow origin=%q, want %q", got, test.allowHeader)
 		}
+		wantCredentials := ""
+		if test.allowHeader != "" { wantCredentials = "true" }
+		if got := response.Header().Get("Access-Control-Allow-Credentials"); got != wantCredentials {
+			t.Fatalf("allow credentials=%q, want %q", got, wantCredentials)
+		}
 	}
 }
 

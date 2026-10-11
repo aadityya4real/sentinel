@@ -40,7 +40,7 @@ export function Sidebar() {
         </div>
         {!collapsed && (
           <span className="text-lg font-bold tracking-tight text-slate-100">
-            Sentinel
+            SENTINEL
           </span>
         )}
       </div>

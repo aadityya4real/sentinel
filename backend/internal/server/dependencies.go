@@ -2,11 +2,11 @@
 package server
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/aadityya4real/sentinel/backend/internal/ai"
 	"github.com/aadityya4real/sentinel/backend/internal/api"
+	browserauth "github.com/aadityya4real/sentinel/backend/internal/auth"
 	"github.com/aadityya4real/sentinel/backend/internal/collector"
 	"github.com/aadityya4real/sentinel/backend/internal/config"
 	"github.com/aadityya4real/sentinel/backend/internal/dashboard"
@@ -30,6 +30,8 @@ type Dependencies struct {
 	TimeMachine *api.TimeMachineHandler
 	AI          *api.AIHandler
 	Websocket   *api.WebsocketHandler
+	Auth        *api.AuthHandler
+	Sessions    *browserauth.Manager
 	Hub         *websocket.Hub
 }
 
@@ -71,7 +73,12 @@ func buildDependencies(cfg *config.Config, db *database.Database, redisClient *r
 	}
 
 	hub := websocket.NewHub(log)
-	go hub.Run(context.Background())
+	keepHub := false
+	defer func() {
+		if !keepHub {
+			hub.Close()
+		}
+	}()
 
 	service, err := collector.NewService(ingestionStore, cache, hub)
 	if err != nil {
@@ -119,7 +126,13 @@ func buildDependencies(cfg *config.Config, db *database.Database, redisClient *r
 	if err != nil {
 		return nil, fmt.Errorf("create websocket handler: %w", err)
 	}
+	sessions := browserauth.NewManager(cfg.AdminPassword, cfg.Environment == "production", cfg.SessionTTL, cfg.AllowedOrigins, cfg.TrustedProxies)
+	authHandler, err := api.NewAuthHandler(sessions)
+	if err != nil {
+		return nil, fmt.Errorf("create browser auth handler: %w", err)
+	}
 
+	keepHub = true
 	return &Dependencies{
 		Health:      healthHandler,
 		Metrics:     metricsHandler,
@@ -129,6 +142,8 @@ func buildDependencies(cfg *config.Config, db *database.Database, redisClient *r
 		TimeMachine: timeMachineHandler,
 		AI:          aiHandler,
 		Websocket:   websocketHandler,
+		Auth:        authHandler,
+		Sessions:    sessions,
 		Hub:         hub,
 	}, nil
 }

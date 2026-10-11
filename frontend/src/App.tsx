@@ -4,6 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/lib/queryClient';
 import { AppLayout } from '@/layouts/AppLayout';
 import { Spinner } from '@/components/ui/Spinner';
+import { AuthProvider, useAuth } from '@/services/auth';
 
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'));
 const HostsPage = lazy(() => import('@/pages/HostsPage'));
@@ -13,6 +14,7 @@ const ReplayPage = lazy(() => import('@/pages/ReplayPage'));
 const TimeMachinePage = lazy(() => import('@/pages/TimeMachinePage'));
 const AIPage = lazy(() => import('@/pages/AIPage'));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
+const LoginPage = lazy(() => import('@/pages/LoginPage'));
 
 function PageFallback() {
   return (
@@ -44,7 +46,14 @@ const router = createBrowserRouter([
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <AuthProvider><AuthenticatedApp /></AuthProvider>
     </QueryClientProvider>
   );
+}
+
+function AuthenticatedApp() {
+  const { status } = useAuth();
+  if (status === 'checking') return <PageFallback />;
+  if (status !== 'authenticated') return <Suspense fallback={<PageFallback />}><LoginPage /></Suspense>;
+  return <RouterProvider router={router} />;
 }

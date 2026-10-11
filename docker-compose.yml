@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   postgres:
     image: postgres:17
@@ -12,7 +10,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-sentinel}
 
     ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-55433}:5432"
 
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -29,7 +27,7 @@ services:
     restart: unless-stopped
 
     ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-56380}:6379"
 
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}

@@ -1,15 +1,17 @@
-import { Search, Sun, Moon } from 'lucide-react';
+import { Search, Sun, Moon, LogOut } from 'lucide-react';
 import { useHealth } from '@/services/api/health';
 import { useClock } from '@/hooks/useClock';
 import { useTheme } from '@/hooks/useTheme';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useState } from 'react';
+import { useAuth } from '@/services/auth';
 
 export function TopBar() {
   const { data: health, isLoading } = useHealth();
   const clock = useClock();
   const { theme, toggleTheme } = useTheme();
   const [query, setQuery] = useState('');
+  const { logout } = useAuth();
   useDebounce(query, 300);
 
   const healthy = health?.status === 'healthy';
@@ -48,6 +50,15 @@ export function TopBar() {
           aria-label="Toggle theme"
         >
           {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+        </button>
+
+        <button
+          onClick={() => { void logout().catch(() => undefined); }}
+          className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-xs text-slate-400 transition-colors hover:text-slate-200"
+          aria-label="Sign out"
+        >
+          <LogOut className="h-4 w-4" />
+          <span className="hidden sm:inline">Sign out</span>
         </button>
 
         <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-accent to-fuchsia-500 text-xs font-semibold text-white">

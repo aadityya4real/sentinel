@@ -32,7 +32,7 @@ func OriginAllowed(request *http.Request, allowedOrigins []string) bool {
 
 // UpgradeHTTP promotes the HTTP connection, registers the resulting client
 // with the hub, and spawns its read/write goroutines.
-func UpgradeHTTP(hub *Hub, logger *zap.Logger, allowedOrigins []string, writer http.ResponseWriter, request *http.Request) {
+func UpgradeHTTP(hub *Hub, logger *zap.Logger, allowedOrigins []string, writer http.ResponseWriter, request *http.Request, lifetime ...SessionLifetime) {
 	upgrader := NewUpgrader(allowedOrigins)
 	conn, err := upgrader.Upgrade(writer, request, nil)
 	if err != nil {
@@ -40,9 +40,11 @@ func UpgradeHTTP(hub *Hub, logger *zap.Logger, allowedOrigins []string, writer h
 		return
 	}
 
-	client := newClient(hub, conn, logger)
-	hub.register <- client
-
-	go client.writePump()
-	go client.readPump()
+	client := newClient(hub, conn, logger, lifetime...)
+	if !hub.Register(client) {
+		if client.sessionTimer != nil {
+			client.sessionTimer.Stop()
+		}
+		_ = conn.Close()
+	}
 }

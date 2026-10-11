@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 )
@@ -16,6 +18,9 @@ type Config struct {
 	Port           string
 	Environment    string
 	APIToken       string
+	AdminPassword  string
+	SessionTTL     time.Duration
+	TrustedProxies []netip.Prefix
 	AllowedOrigins []string
 	DatabaseURL    string
 	RedisAddress   string
@@ -31,6 +36,7 @@ func Load() (*Config, error) {
 	v := viper.New()
 	v.SetDefault("port", "8080")
 	v.SetDefault("app_env", "development")
+	v.SetDefault("sentinel_session_ttl", "8h")
 	v.SetDefault("postgres_host", "localhost")
 	v.SetDefault("postgres_port", "5432")
 	v.SetDefault("postgres_user", "sentinel")
@@ -49,6 +55,9 @@ func Load() (*Config, error) {
 		"port":                     {"APP_PORT", "PORT"},
 		"app_env":                  {"APP_ENV"},
 		"sentinel_api_token":       {"SENTINEL_API_TOKEN"},
+		"sentinel_admin_password":  {"SENTINEL_ADMIN_PASSWORD"},
+		"sentinel_session_ttl":     {"SENTINEL_SESSION_TTL"},
+		"sentinel_trusted_proxies": {"SENTINEL_TRUSTED_PROXIES"},
 		"sentinel_allowed_origins": {"SENTINEL_ALLOWED_ORIGINS"},
 		"database_url":             {"DATABASE_URL"},
 		"postgres_host":            {"POSTGRES_HOST"},
@@ -78,6 +87,14 @@ func Load() (*Config, error) {
 	if len(origins) == 0 && environment != "production" {
 		origins = []string{"http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:8080"}
 	}
+	trustedProxies, err := parseTrustedProxies(v.GetString("sentinel_trusted_proxies"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid trusted proxy configuration: %w", err)
+	}
+	sessionTTL, err := time.ParseDuration(v.GetString("sentinel_session_ttl"))
+	if err != nil {
+		return nil, errors.New("SENTINEL_SESSION_TTL must be a duration between 15m and 24h")
+	}
 
 	databaseURL := v.GetString("database_url")
 	if databaseURL == "" {
@@ -96,6 +113,9 @@ func Load() (*Config, error) {
 		Port:           v.GetString("port"),
 		Environment:    environment,
 		APIToken:       v.GetString("sentinel_api_token"),
+		AdminPassword:  v.GetString("sentinel_admin_password"),
+		SessionTTL:     sessionTTL,
+		TrustedProxies: trustedProxies,
 		AllowedOrigins: origins,
 		DatabaseURL:    databaseURL,
 		RedisAddress:   net.JoinHostPort(v.GetString("redis_host"), v.GetString("redis_port")),
@@ -122,11 +142,24 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.RedisAddress) == "" {
 		return errors.New("Redis address is required")
 	}
-	if len(c.APIToken) < 32 || strings.TrimSpace(c.APIToken) != c.APIToken {
-		return errors.New("SENTINEL_API_TOKEN must be at least 32 characters and contain no surrounding whitespace")
+	if len(c.APIToken) < 32 || strings.TrimSpace(c.APIToken) != c.APIToken || strings.HasPrefix(strings.ToLower(c.APIToken), "replace-") {
+		return errors.New("SENTINEL_API_TOKEN must be a non-placeholder secret of at least 32 characters without surrounding whitespace")
+	}
+	if len(c.AdminPassword) < 32 || strings.TrimSpace(c.AdminPassword) != c.AdminPassword || strings.HasPrefix(strings.ToLower(c.AdminPassword), "replace-") {
+		return errors.New("SENTINEL_ADMIN_PASSWORD must be a non-placeholder secret of at least 32 characters without surrounding whitespace")
+	}
+	if c.SessionTTL < 15*time.Minute || c.SessionTTL > 24*time.Hour {
+		return errors.New("SENTINEL_SESSION_TTL must be between 15m and 24h")
 	}
 	if strings.EqualFold(strings.TrimSpace(c.Environment), "production") && len(c.AllowedOrigins) == 0 {
 		return errors.New("SENTINEL_ALLOWED_ORIGINS must be configured in production")
+	}
+	if strings.EqualFold(strings.TrimSpace(c.Environment), "production") {
+		if databaseURL, err := url.Parse(c.DatabaseURL); err == nil && databaseURL.User != nil {
+			if password, hasPassword := databaseURL.User.Password(); hasPassword && strings.EqualFold(password, "sentinel") {
+				return errors.New("production PostgreSQL configuration must not use the local development password")
+			}
+		}
 	}
 	if strings.TrimSpace(c.Environment) == "" {
 		return errors.New("APP_ENV is required")
@@ -148,6 +181,26 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var prefixes []netip.Prefix
+	for _, part := range strings.Split(raw, ",") {
+		value := strings.TrimSpace(part)
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil {
+			address, addressErr := netip.ParseAddr(value)
+			if addressErr != nil {
+				return nil, errors.New("values must be IP addresses or CIDR ranges")
+			}
+			prefix = netip.PrefixFrom(address, address.BitLen())
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes, nil
+}
+
 func parseAllowedOrigins(raw string) ([]string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
@@ -159,7 +212,7 @@ func parseAllowedOrigins(raw string) ([]string, error) {
 		origin := strings.TrimSpace(part)
 		parsed, err := url.Parse(origin)
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || strings.Contains(parsed.Host, "*") || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") || origin == "*" {
-			return nil, fmt.Errorf("%q is not a valid HTTP(S) origin", origin)
+			return nil, errors.New("each allowed origin must be an HTTP(S) origin without credentials, path, query, or fragment")
 		}
 		origin = parsed.Scheme + "://" + parsed.Host
 		if _, ok := seen[origin]; ok {

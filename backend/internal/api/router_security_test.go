@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aadityya4real/sentinel/backend/internal/agent"
+	browserauth "github.com/aadityya4real/sentinel/backend/internal/auth"
 	"go.uber.org/zap"
 )
 
@@ -21,9 +23,17 @@ func TestRouterProtectsIngestionAndAIEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := NewRouter(Handlers{Metrics: metrics}, zap.NewNop(), RouterSecurity{APIToken: token, AllowedOrigins: []string{"http://localhost:3000"}})
-	for _, path := range []string{"/api/v1/metrics", "/api/v1/events", "/api/v1/ai/incidents/analyze"} {
+	sessions := browserauth.NewManager(strings.Repeat("a", 32), false, 8*time.Hour, []string{"http://localhost:3000"}, nil)
+	authHandler, err := NewAuthHandler(sessions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := NewRouter(Handlers{Metrics: metrics, Auth: authHandler}, zap.NewNop(), RouterSecurity{APIToken: token, AllowedOrigins: []string{"http://localhost:3000"}, Sessions: sessions})
+	for _, path := range []string{"/api/v1/metrics", "/api/v1/events", "/api/v1/ai/incidents/analyze", "/api/v1/dashboard/overview", "/ws/v1/metrics"} {
 		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+		if strings.HasPrefix(path, "/ws/") || strings.Contains(path, "/dashboard/") {
+			request.Method = http.MethodGet
+		}
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)

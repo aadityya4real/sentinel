@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const aiRequestTimeout = 10 * time.Second
+
 // OpenAICompatibleClient calls a Chat Completions-compatible API for JSON incident analyses.
 type OpenAICompatibleClient struct {
 	endpoint string
@@ -39,7 +41,18 @@ func NewOpenAICompatibleClient(baseURL, apiKey, model string, allowLocalHTTP boo
 	base.Path = strings.TrimSuffix(base.Path, "/") + "/chat/completions"
 	base.RawQuery = ""
 	base.Fragment = ""
-	return &OpenAICompatibleClient{endpoint: base.String(), apiKey: apiKey, model: model, client: &http.Client{Timeout: 30 * time.Second}}, nil
+	return &OpenAICompatibleClient{
+		endpoint: base.String(),
+		apiKey:   apiKey,
+		model:    model,
+		client: &http.Client{
+			Timeout: aiRequestTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				// Never forward provider credentials to a redirect target or downgrade.
+				return http.ErrUseLastResponse
+			},
+		},
+	}, nil
 }
 
 // Complete submits prompts and returns the first completion message as JSON text.

@@ -1,10 +1,41 @@
 import { USE_MOCK_DATA, WS_URL } from '@/config/env';
 import { MockStream } from './MockStream';
-import type { MetricStreamLike, MetricSubscriber, StateSubscriber, StreamMessage, StreamState } from './types';
+import type { MetricStreamLike, MetricSubscriber, StateSubscriber, StreamState } from './types';
+import type { Metrics } from '@/types/api';
+import { checkBrowserSession } from '@/services/api/auth';
 
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000];
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const HEARTBEAT_TIMEOUT_MS = 60_000;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isMetrics(value: unknown): value is Metrics {
+  if (!isRecord(value) || !isRecord(value.memory) || !Array.isArray(value.disks)) return false;
+  const memory = value.memory;
+  return typeof value.hostname === 'string'
+    && typeof value.os === 'string'
+    && typeof value.timestamp === 'string'
+    && Number.isFinite(Date.parse(value.timestamp))
+    && isFiniteNumber(value.cpu_usage_percent)
+    && isFiniteNumber(value.uptime_seconds)
+    && isFiniteNumber(memory.total_bytes)
+    && isFiniteNumber(memory.used_bytes)
+    && isFiniteNumber(memory.available_bytes)
+    && isFiniteNumber(memory.used_percent)
+    && value.disks.every((disk) => isRecord(disk)
+      && typeof disk.path === 'string'
+      && typeof disk.filesystem === 'string'
+      && isFiniteNumber(disk.total_bytes)
+      && isFiniteNumber(disk.used_bytes)
+      && isFiniteNumber(disk.used_percent));
+}
 
 /**
  * MetricStream manages a WebSocket subscription to the Sentinel live metrics
@@ -79,14 +110,15 @@ export class MetricStream implements MetricStreamLike {
 
     socket.onmessage = (event) => {
       this.resetHeartbeatTimeout();
-      let message: StreamMessage;
+      let message: unknown;
       try {
         message = JSON.parse(event.data);
       } catch {
         return;
       }
-      if (message?.type === 'metrics' && message.payload) {
-        this.metricHandlers.forEach((h) => h(message.payload));
+      if (isRecord(message) && message.type === 'metrics') {
+        const metrics = message.payload;
+        if (isMetrics(metrics)) this.metricHandlers.forEach((h) => h(metrics));
       }
     };
 
@@ -98,7 +130,16 @@ export class MetricStream implements MetricStreamLike {
       this.stopHeartbeat();
       this.socket = null;
       if (this.closedIntentionally) return;
-      this.scheduleReconnect();
+      checkBrowserSession()
+        .then((authenticated) => {
+          if (!authenticated) {
+            window.dispatchEvent(new Event('sentinel:unauthorized'));
+            this.close();
+            return;
+          }
+          this.scheduleReconnect();
+        })
+        .catch(() => this.scheduleReconnect());
     };
   }
 

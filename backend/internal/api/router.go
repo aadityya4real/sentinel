@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	browserauth "github.com/aadityya4real/sentinel/backend/internal/auth"
 	"github.com/aadityya4real/sentinel/backend/internal/middleware"
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
@@ -19,12 +20,14 @@ type Handlers struct {
 	TimeMachine *TimeMachineHandler
 	AI          *AIHandler
 	Websocket   *WebsocketHandler
+	Auth        *AuthHandler
 }
 
 // RouterSecurity controls access to protected operations and browser origins.
 type RouterSecurity struct {
 	APIToken       string
 	AllowedOrigins []string
+	Sessions       *browserauth.Manager
 }
 
 // NewRouter creates the Sentinel HTTP router with standardized /api/v1 routes.
@@ -38,32 +41,38 @@ func NewRouter(handlers Handlers, logger *zap.Logger, security RouterSecurity) h
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/health", handlers.Health.ServeHTTP)
-
-		r.Group(func(protected chi.Router) {
-			protected.Use(middleware.RequireBearerToken(security.APIToken))
-			protected.Post("/metrics", handlers.Metrics.ServeHTTP)
-			protected.Post("/events", handlers.Events.ServeHTTP)
-			protected.Post("/ai/incidents/analyze", handlers.AI.AnalyzeIncident)
-		})
-		r.Get("/events", handlers.Events.List)
-
-		r.Route("/dashboard", func(r chi.Router) {
-			r.Get("/overview", handlers.Dashboard.Overview)
-			r.Get("/hosts", handlers.Dashboard.Hosts)
-			r.Get("/hosts/{hostname}/metrics", handlers.Dashboard.History)
+		r.Route("/auth", func(r chi.Router) {
+			r.With(security.Sessions.RequireOrigin).Post("/login", handlers.Auth.Login)
+			r.With(security.Sessions.RequireSession).Get("/session", handlers.Auth.Session)
+			r.With(security.Sessions.RequireSession).Get("/csrf", handlers.Auth.CSRF)
+			r.With(security.Sessions.RequireSession, security.Sessions.RequireOrigin, security.Sessions.RequireCSRF).Post("/logout", handlers.Auth.Logout)
 		})
 
-		r.Route("/replay", func(r chi.Router) {
-			r.Get("/hosts/{hostname}", handlers.Replay.Replay)
+		r.Group(func(agentRoutes chi.Router) {
+			agentRoutes.Use(middleware.RequireBearerToken(security.APIToken))
+			agentRoutes.Post("/metrics", handlers.Metrics.ServeHTTP)
+			agentRoutes.Post("/events", handlers.Events.ServeHTTP)
 		})
 
-		r.Route("/time-machine", func(r chi.Router) {
-			r.Get("/hosts/{hostname}", handlers.TimeMachine.Snapshot)
+		r.Group(func(browserRoutes chi.Router) {
+			browserRoutes.Use(security.Sessions.RequireSession)
+			browserRoutes.Get("/events", handlers.Events.List)
+			browserRoutes.Get("/dashboard/overview", handlers.Dashboard.Overview)
+			browserRoutes.Get("/dashboard/hosts", handlers.Dashboard.Hosts)
+			browserRoutes.Get("/dashboard/hosts/{hostname}/metrics", handlers.Dashboard.History)
+			browserRoutes.Get("/replay/hosts/{hostname}", handlers.Replay.Replay)
+			browserRoutes.Get("/time-machine/hosts/{hostname}", handlers.TimeMachine.Snapshot)
 		})
 
+		r.Group(func(aiRoutes chi.Router) {
+			aiRoutes.Use(security.Sessions.RequireSession)
+			aiRoutes.Use(security.Sessions.RequireOrigin)
+			aiRoutes.Use(security.Sessions.RequireCSRF)
+			aiRoutes.Post("/ai/incidents/analyze", handlers.AI.AnalyzeIncident)
+		})
 	})
 
-	r.Get("/ws/v1/metrics", handlers.Websocket.Metrics)
+	r.With(security.Sessions.RequireSession).Get("/ws/v1/metrics", handlers.Websocket.Metrics)
 
 	return r
 }

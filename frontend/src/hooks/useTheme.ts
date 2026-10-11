@@ -6,8 +6,12 @@ const STORAGE_KEY = 'sentinel-theme';
 export function useTheme() {
   const [theme, setThemeState] = useState<Theme>(() => {
     if (typeof window === 'undefined') return 'dark';
-    const stored = localStorage.getItem(STORAGE_KEY) as Theme | null;
-    if (stored === 'light' || stored === 'dark') return stored;
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored === 'light' || stored === 'dark') return stored;
+    } catch {
+      // Storage may be unavailable in private or restricted browser contexts.
+    }
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
 
@@ -18,7 +22,11 @@ export function useTheme() {
     if (theme === 'light') {
       root.classList.add('light-mode');
     }
-    localStorage.setItem(STORAGE_KEY, theme);
+    try {
+      localStorage.setItem(STORAGE_KEY, theme);
+    } catch {
+      // Keep the in-memory theme usable when persistence is unavailable.
+    }
   }, [theme]);
 
   function toggleTheme() {

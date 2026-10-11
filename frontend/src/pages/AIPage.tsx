@@ -10,6 +10,42 @@ import type { Analysis } from '@/types/api';
 
 const HISTORY_KEY = 'sentinel-ai-history';
 
+function isAnalysis(value: unknown): value is Analysis {
+  if (typeof value !== 'object' || value === null) return false;
+  const item = value as Partial<Analysis>;
+  return typeof item.hostname === 'string'
+    && typeof item.from === 'string'
+    && typeof item.to === 'string'
+    && typeof item.analyzed_event_count === 'number'
+    && typeof item.summary === 'string'
+    && typeof item.severity === 'string'
+    && Array.isArray(item.probable_causes) && item.probable_causes.every((cause) => typeof cause === 'string')
+    && Array.isArray(item.evidence) && item.evidence.every((evidence) =>
+      typeof evidence === 'object' && evidence !== null
+      && Number.isSafeInteger(evidence.event_id) && typeof evidence.observation === 'string')
+    && Array.isArray(item.recommended_actions) && item.recommended_actions.every((action) => typeof action === 'string')
+    && typeof item.confidence === 'number' && Number.isFinite(item.confidence);
+}
+
+function loadHistory(): Analysis[] {
+  try {
+    const stored = localStorage.getItem(HISTORY_KEY);
+    if (!stored) return [];
+    const value: unknown = JSON.parse(stored);
+    return Array.isArray(value) ? value.filter(isAnalysis).slice(0, 10) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory(history: Analysis[]): void {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+  } catch {
+    // Analysis remains visible for this session if storage is unavailable.
+  }
+}
+
 function severityVariant(severity: string): 'info' | 'active' | 'critical' {
   if (severity === 'critical' || severity === 'high') return 'critical';
   if (severity === 'medium') return 'active';
@@ -17,7 +53,7 @@ function severityVariant(severity: string): 'info' | 'active' | 'critical' {
 }
 
 export default function AIPage() {
-  const [hostname, setHostname] = useState('prod-api-01');
+  const [hostname, setHostname] = useState('');
   const [minutes, setMinutes] = useState(15);
   const [result, setResult] = useState<Analysis | null>(null);
   const [history, setHistory] = useState<Analysis[]>([]);
@@ -25,8 +61,7 @@ export default function AIPage() {
   const mutation = useAnalyzeIncident();
 
   useEffect(() => {
-    const stored = localStorage.getItem(HISTORY_KEY);
-    if (stored) setHistory(JSON.parse(stored));
+    setHistory(loadHistory());
   }, []);
 
   function analyze() {
@@ -39,7 +74,7 @@ export default function AIPage() {
           setResult(data);
           const updated = [data, ...history].slice(0, 10);
           setHistory(updated);
-          localStorage.setItem(HISTORY_KEY, JSON.stringify(updated));
+          saveHistory(updated);
         },
       },
     );
@@ -62,7 +97,7 @@ export default function AIPage() {
                 value={hostname}
                 onChange={(e) => setHostname(e.target.value)}
                 className="h-9 w-full rounded-lg border border-line bg-base px-3 text-sm text-slate-200 focus:border-accent focus:outline-none"
-                placeholder="e.g. prod-api-01"
+                placeholder="Enter a reported hostname"
               />
             </div>
             <div>

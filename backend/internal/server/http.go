@@ -13,7 +13,7 @@ import (
 func buildHTTPServer(deps *Dependencies, cfg *config.Config, logger *zap.Logger, addr string) *http.Server {
 	return &http.Server{
 		Addr:              addr,
-		Handler:           api.NewRouter(api.Handlers{Health: deps.Health, Metrics: deps.Metrics, Events: deps.Events, Dashboard: deps.Dashboard, Replay: deps.Replay, TimeMachine: deps.TimeMachine, AI: deps.AI, Websocket: deps.Websocket}, logger, api.RouterSecurity{APIToken: cfg.APIToken, AllowedOrigins: cfg.AllowedOrigins}),
+		Handler:           api.NewRouter(api.Handlers{Health: deps.Health, Metrics: deps.Metrics, Events: deps.Events, Dashboard: deps.Dashboard, Replay: deps.Replay, TimeMachine: deps.TimeMachine, AI: deps.AI, Websocket: deps.Websocket, Auth: deps.Auth}, logger, api.RouterSecurity{APIToken: cfg.APIToken, AllowedOrigins: cfg.AllowedOrigins, Sessions: deps.Sessions}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

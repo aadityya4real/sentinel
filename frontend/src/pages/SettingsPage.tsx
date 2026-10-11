@@ -27,7 +27,7 @@ export default function SettingsPage() {
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="max-w-2xl space-y-6">
       <div>
         <h1 className="text-xl font-bold text-slate-100">Settings</h1>
-        <p className="text-sm text-slate-500">Manage your Sentinel preferences</p>
+        <p className="text-sm text-slate-500">Manage your SENTINEL preferences</p>
       </div>
 
       <Card>
@@ -93,7 +93,7 @@ export default function SettingsPage() {
           <h2 className="text-sm font-medium text-slate-200">About</h2>
         </div>
         <p className="text-sm text-slate-400">
-          Sentinel v{import.meta.env.VITE_APP_VERSION ?? '0.1.0'} — Infrastructure Event Intelligence Platform. Record. Replay. Explain.
+          SENTINEL v{import.meta.env.VITE_APP_VERSION ?? '0.1.0'} — Infrastructure Event Intelligence Platform. Record. Replay. Explain.
         </p>
       </Card>
     </motion.div>
