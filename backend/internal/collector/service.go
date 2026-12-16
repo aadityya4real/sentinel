@@ -40,15 +40,28 @@ type Recorder interface {
 	Record(ctx context.Context, metrics agent.Metrics) error
 }
 
+// AlertHook is notified asynchronously when metrics are collected.
+type AlertHook interface {
+	OnMetrics(ctx context.Context, metrics agent.Metrics)
+}
+
 // Service coordinates validation and storage of metrics received from agents.
 type Service struct {
 	store     IngestionStore
 	cache     LatestMetricsCache
 	broadcast MetricBroadcaster
+	alertHook AlertHook
+}
+
+// WithAlertHook configures an AlertHook on the Service.
+func WithAlertHook(hook AlertHook) func(*Service) {
+	return func(s *Service) {
+		s.alertHook = hook
+	}
 }
 
 // NewService creates a metric collection service from the supplied storage dependencies.
-func NewService(store IngestionStore, cache LatestMetricsCache, broadcast MetricBroadcaster) (*Service, error) {
+func NewService(store IngestionStore, cache LatestMetricsCache, broadcast MetricBroadcaster, opts ...func(*Service)) (*Service, error) {
 	if store == nil {
 		return nil, errors.New("PostgreSQL ingestion store is required")
 	}
@@ -58,7 +71,13 @@ func NewService(store IngestionStore, cache LatestMetricsCache, broadcast Metric
 	if broadcast == nil {
 		return nil, errors.New("metric broadcaster is required")
 	}
-	return &Service{store: store, cache: cache, broadcast: broadcast}, nil
+	s := &Service{store: store, cache: cache, broadcast: broadcast}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s, nil
 }
 
 // Record validates and atomically persists a metric and event, then refreshes best-effort projections.
@@ -80,6 +99,9 @@ func (s *Service) Record(ctx context.Context, metrics agent.Metrics) error {
 	// are independent of client notification, so notification failure does not
 	// turn an accepted metric into an HTTP error.
 	_ = s.broadcast.Publish(ctx, metrics)
+	if s.alertHook != nil {
+		go s.alertHook.OnMetrics(ctx, metrics)
+	}
 	return nil
 }
 

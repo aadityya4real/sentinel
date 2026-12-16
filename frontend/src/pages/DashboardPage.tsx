@@ -1,6 +1,7 @@
 ﻿import { useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { Cpu, MemoryStick, Server, Activity, AlertTriangle } from 'lucide-react';
+import { Cpu, MemoryStick, Server, Activity, AlertTriangle, Wifi, ArrowUpRight } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useOverview, useHosts, useHistory } from '@/services/api/dashboard';
 import { useEvents } from '@/services/api/events';
 import { getRefreshInterval } from '@/services/api/refresh';
@@ -147,23 +148,24 @@ export default function DashboardPage() {
   /* ── card values ── */
   const activeCount = hosts.filter((h) => h.status === 'active').length;
   const staleCount = hosts.filter((h) => h.status === 'stale').length;
+  const totalCount = overview?.total_hosts ?? hosts.length;
   const cpuAverage = overview?.average_cpu_usage_percent ?? (hosts.length ? hosts.reduce((sum, host) => sum + host.metrics.cpu_usage_percent, 0) / hosts.length : undefined);
   const memoryAverage = overview?.average_memory_usage_percent ?? (hosts.length ? hosts.reduce((sum, host) => sum + host.metrics.memory.used_percent, 0) / hosts.length : undefined);
   const cpuValue = oError && hosts.length === 0 ? 'Unavailable' : cpuAverage === undefined ? 'No telemetry' : `${Math.round(cpuAverage)}%`;
   const memoryValue = oError && hosts.length === 0 ? 'Unavailable' : memoryAverage === undefined ? 'No telemetry' : `${Math.round(memoryAverage)}%`;
-  const eventValue = eError ? 'Unavailable' : String(events.length);
-  const activeValue = hError && !hostsData ? 'Unavailable' : String(activeCount);
-  const staleValue = hError && !hostsData ? 'Unavailable' : String(staleCount);
+  const activeValue = hError && !hostsData ? 'Unavailable' : String(overview?.active_hosts ?? activeCount);
+  const offlineCount = Math.max(0, totalCount - (overview?.active_hosts ?? activeCount));
+  const staleValue = hError && !hostsData ? 'Unavailable' : String(offlineCount);
+  const infrastructureState = totalCount === 0 ? 'Awaiting telemetry' : offlineCount > 0 ? 'Needs attention' : 'All systems healthy';
   const historyLoading = [h1, h2, h3, h4].some((history) => history.isLoading);
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-      <div className="flex items-start justify-between">
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mx-auto max-w-[1600px] space-y-5 sm:space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-100">Infrastructure Overview</h1>
-          <p className="mt-1 text-sm text-slate-500">Monitor, replay and analyze infrastructure in real time.</p>
+          <p className="text-sm text-text-secondary">Monitor the health and activity of your infrastructure.</p>
         </div>
-        <StreamStatusBadge state={connected ? 'connected' : wsState} attempts={attempts} />
+        <div className="flex items-center gap-2"><span className="text-[11px] font-medium text-text-muted">Metric stream</span><StreamStatusBadge state={connected ? 'connected' : wsState} attempts={attempts} /></div>
       </div>
 
       {anyError && !loading && (
@@ -173,27 +175,36 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <MetricCard data={{ label: 'Active Hosts', value: activeValue, icon: Server, sparklineData: [], accentColor: 'text-emerald-400' }} isLoading={loading} index={0} />
-        <MetricCard data={{ label: 'Stale Hosts', value: staleValue, icon: AlertTriangle, sparklineData: [], critical: staleCount > 0, accentColor: 'text-rose-400' }} isLoading={loading} index={1} />
-        <MetricCard data={{ label: 'CPU Average', value: cpuValue, icon: Cpu, sparklineData: displayCpuSpark, trend: displayCpuSpark.length > 1 ? trendCPU : undefined, accentColor: 'text-accent-bright' }} isLoading={loading} index={2} />
-        <MetricCard data={{ label: 'Memory Average', value: memoryValue, icon: MemoryStick, sparklineData: displayMemSpark, trend: displayMemSpark.length > 1 ? trendMem : undefined, accentColor: 'text-violet-400' }} isLoading={loading} index={3} />
-        <MetricCard data={{ label: 'Recent Events', value: eventValue, icon: Activity, sparklineData: [], accentColor: 'text-sky-400' }} isLoading={eLoading} index={4} />
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <InfChart title="CPU Usage" data={cpuData} color="#7c3aed" unit="%" isLoading={loading || (historyLoading && cpuData.length === 0 && !hasBuffer)} emptyMessage={hError && !hostsData ? 'Telemetry unavailable' : 'No data yet'} />
-        <InfChart title="Memory Usage" data={memData} color="#8b5cf6" unit="%" isLoading={loading || (historyLoading && memData.length === 0 && !hasBuffer)} emptyMessage={hError && !hostsData ? 'Telemetry unavailable' : 'No data yet'} />
-        <InfChart title="Disk Usage" data={diskData} color="#06b6d4" unit="%" isLoading={loading || (historyLoading && diskData.length === 0 && !hasBuffer)} emptyMessage={hError && !hostsData ? 'Telemetry unavailable' : 'No data yet'} />
-        <InfChart title="Network Throughput" data={[]} color="#10b981" unit="Mbps" emptyMessage="No network telemetry collected" />
-      </div>
-
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-        <div className="xl:col-span-1">
-          <RecentEventsTimeline events={events} isLoading={eLoading} isUnavailable={eError && !eventData} />
+      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-blue-500 p-5 text-white shadow-glow sm:p-6">
+        <div className="pointer-events-none absolute -right-8 -top-24 h-64 w-64 rounded-full bg-white/10 blur-3xl" />
+        <div className="relative flex flex-wrap items-center justify-between gap-5">
+          <div className="flex items-center gap-4">
+            <div className="grid h-12 w-12 place-items-center rounded-2xl bg-white/15 ring-1 ring-white/20"><Activity className="h-6 w-6" /></div>
+            <div><p className="text-xs font-medium text-white/75">Infrastructure health</p><p className="mt-1 text-xl font-semibold tracking-tight">{loading ? 'Loading status…' : infrastructureState}</p><p className="mt-1 text-xs text-white/70">{totalCount} monitored {totalCount === 1 ? 'host' : 'hosts'} · {activeValue} reporting</p></div>
+          </div>
+          <Link to="/hosts" className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-4 py-2.5 text-xs font-semibold text-white ring-1 ring-white/20 transition hover:bg-white/25">View host fleet <ArrowUpRight className="h-4 w-4" /></Link>
         </div>
-        <div className="xl:col-span-2">
-          {hError && !hostsData ? <div className="card p-5 text-sm text-rose-400">Host data unavailable</div> : <HostTable hosts={hosts} isLoading={loading} />}
+      </section>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-6">
+        <MetricCard data={{ label: 'Monitored hosts', value: hError && !hostsData ? 'Unavailable' : String(totalCount), icon: Server, sparklineData: [], accentColor: 'text-accent-bright' }} isLoading={loading} index={0} />
+        <MetricCard data={{ label: 'Online hosts', value: activeValue, icon: Wifi, sparklineData: [], accentColor: 'text-emerald-500' }} isLoading={loading} index={1} />
+        <MetricCard data={{ label: 'Offline / stale', value: staleValue, icon: AlertTriangle, sparklineData: [], critical: staleCount > 0, accentColor: staleCount > 0 ? 'text-rose-500' : 'text-text-muted' }} isLoading={loading} index={2} />
+        <MetricCard data={{ label: 'Critical alerts', value: 'Unavailable', supportingText: 'Alert service is not connected', icon: AlertTriangle, sparklineData: [], accentColor: 'text-amber-500' }} isLoading={false} index={3} />
+        <MetricCard data={{ label: 'CPU average', value: cpuValue, icon: Cpu, sparklineData: displayCpuSpark, trend: displayCpuSpark.length > 1 ? trendCPU : undefined, accentColor: 'text-accent-bright' }} isLoading={loading} index={4} />
+        <MetricCard data={{ label: 'Memory average', value: memoryValue, icon: MemoryStick, sparklineData: displayMemSpark, trend: displayMemSpark.length > 1 ? trendMem : undefined, accentColor: 'text-violet-500' }} isLoading={loading} index={5} />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <InfChart title="CPU utilization" data={cpuData} color="var(--accent)" unit="%" isLoading={loading || (historyLoading && cpuData.length === 0 && !hasBuffer)} emptyMessage={hError && !hostsData ? 'Telemetry unavailable' : 'No data yet'} />
+        <InfChart title="Memory utilization" data={memData} color="var(--accent-cyan)" unit="%" isLoading={loading || (historyLoading && memData.length === 0 && !hasBuffer)} emptyMessage={hError && !hostsData ? 'Telemetry unavailable' : 'No data yet'} />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <div className="xl:col-span-2">{hError && !hostsData ? <div className="card p-5 text-sm text-rose-500">Host data unavailable</div> : <HostTable hosts={hosts} isLoading={loading} />}</div>
+        <div className="space-y-4">
+          <InfChart title="Disk utilization" data={diskData} color="var(--accent-cyan)" unit="%" isLoading={loading || (historyLoading && diskData.length === 0 && !hasBuffer)} emptyMessage={hError && !hostsData ? 'Telemetry unavailable' : 'No disk telemetry yet'} />
+          <RecentEventsTimeline events={events} isLoading={eLoading} isUnavailable={eError && !eventData} />
         </div>
       </div>
     </motion.div>

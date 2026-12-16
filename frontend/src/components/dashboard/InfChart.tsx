@@ -44,7 +44,7 @@ export function InfChart({ title, data, color, unit, isLoading, emptyMessage = '
         initial={{ opacity: 0, y: 4 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
-        className="card flex items-center justify-center p-8"
+        className="card flex min-h-[270px] items-center justify-center p-8"
       >
         <div className="text-center">
           <div className="mx-auto mb-2 h-8 w-8 rounded-full bg-elevated animate-shimmer" style={{ backgroundImage: 'linear-gradient(90deg, transparent, rgba(139,92,246,0.06), transparent)', backgroundSize: '200% 100%' }} />
@@ -61,10 +61,13 @@ export function InfChart({ title, data, color, unit, isLoading, emptyMessage = '
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="card"
+      className="card p-4 sm:p-5"
     >
-      <h3 className="mb-3 text-sm font-medium text-text-primary">{title}</h3>
-      <div className="h-44">
+      <div className="mb-4 flex items-start justify-between">
+        <div><h3 className="text-sm font-semibold text-text-primary">{title}</h3><p className="mt-1 text-[11px] text-text-muted">Recent telemetry</p></div>
+        <span className="rounded-lg bg-elevated px-2 py-1 text-[10px] font-medium text-text-secondary">Last samples</span>
+      </div>
+      <div className="h-[210px]">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data} margin={{ top: 4, right: 4, left: -16, bottom: 0 }}>
             <defs>

@@ -51,12 +51,13 @@ export interface MetricCardValue {
   trend?: { direction: 'up' | 'down' | 'flat'; value: number };
   accentColor?: string;
   critical?: boolean;
+  supportingText?: string;
 }
 
 const TREND_COLORS = {
-  up: 'text-emerald-400',
-  down: 'text-amber-400',
-  flat: 'text-slate-500',
+  up: 'text-emerald-500',
+  down: 'text-amber-500',
+  flat: 'text-text-muted',
 };
 
 function TrendArrow({ direction, value }: { direction: 'up' | 'down' | 'flat'; value: number }) {
@@ -105,22 +106,22 @@ export function MetricCard({ data, isLoading, index }: MetricCardProps) {
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: index * 0.06 }}
-      className={cn('card p-5 flex flex-col justify-between min-h-[96px]', borderColor)}
+      className={cn('card flex min-h-[132px] flex-col justify-between p-4 sm:p-5', borderColor)}
     >
       <div className="flex items-start justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">{data.label}</p>
+          <p className="text-[11px] font-medium uppercase tracking-[0.09em] text-text-muted">{data.label}</p>
           <div className="mt-1 flex items-baseline gap-2">
-            <p className="text-2xl font-bold text-slate-100">{data.value}</p>
+            <p className={cn('mt-1 text-[25px] font-semibold tracking-tight text-text-primary', typeof data.value === 'string' && data.value.length > 10 && 'text-lg')}>{data.value}</p>
             {data.trend && <TrendArrow direction={data.trend.direction} value={data.trend.value} />}
           </div>
         </div>
-        <div className={cn('rounded-xl bg-elevated p-2.5', accent)}>
-          <Icon className="h-5 w-5" />
+        <div className={cn('rounded-xl bg-accent/10 p-2.5', accent)}>
+          <Icon className="h-[18px] w-[18px]" />
         </div>
       </div>
       <div className="mt-3">
-        <Sparkline data={data.sparklineData} color={data.critical ? '#f43f5e' : '#7c3aed'} />
+        {data.supportingText ? <p className="text-[10px] leading-4 text-text-muted">{data.supportingText}</p> : <Sparkline data={data.sparklineData} color={data.critical ? '#f43f5e' : '#7c3aed'} />}
       </div>
     </motion.div>
   );

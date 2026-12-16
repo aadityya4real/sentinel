@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 //go:embed migrations/*.sql
@@ -48,6 +49,11 @@ func (d *Database) ApplyMigrations(ctx context.Context) error {
 		sql, err := migrationFiles.ReadFile("migrations/" + entry.Name())
 		if err != nil {
 			return fmt.Errorf("read migration %q: %w", entry.Name(), err)
+		}
+		// Empty placeholder migrations must not be recorded as applied. They
+		// remain eligible to run after real SQL is added to the file.
+		if strings.TrimSpace(string(sql)) == "" {
+			continue
 		}
 		if _, err := tx.Exec(ctx, string(sql)); err != nil {
 			return fmt.Errorf("apply migration %q: %w", entry.Name(), err)

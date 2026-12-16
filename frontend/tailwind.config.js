@@ -12,6 +12,7 @@ export default {
           DEFAULT: 'var(--accent, #7c3aed)',
           bright: 'var(--accent-bright, #8b5cf6)',
           soft: 'rgba(124, 58, 237, 0.2)',
+          cyan: 'var(--accent-cyan, #39bdf8)',
         },
         text: {
           primary: 'var(--text-primary, #f1f5f9)',
@@ -24,7 +25,7 @@ export default {
         mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
       },
       boxShadow: {
-        card: '0 1px 3px 0 rgb(0 0 0 / 0.3), 0 1px 2px -1px rgb(0 0 0 / 0.3)',
+        card: '0 8px 24px -16px rgb(30 41 90 / 0.28), 0 1px 2px rgb(30 41 90 / 0.03)',
         glow: '0 0 24px -6px var(--glow-shadow, rgba(124, 58, 237, 0.45))',
       },
       keyframes: {

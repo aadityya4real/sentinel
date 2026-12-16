@@ -101,7 +101,7 @@ export function HostTable({ hosts, isLoading }: Props) {
     <Card className="overflow-hidden">
       {/* header row with search */}
       <div className="flex items-center justify-between px-5 py-3 border-b border-line">
-        <h3 className="text-sm font-medium text-slate-200">Hosts ({filteredAndSorted.length})</h3>
+        <div><h3 className="text-sm font-semibold text-text-primary">Host fleet</h3><p className="mt-0.5 text-[11px] text-text-muted">{filteredAndSorted.length} reporting hosts</p></div>
         <div className="relative">
           <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
           <input
@@ -127,6 +127,7 @@ export function HostTable({ hosts, isLoading }: Props) {
               <SortableHeader label="Memory" onClick={() => handleSort('memory.used_percent')} active={sortKey === 'memory.used_percent'}>
                 <SortIcon col="memory.used_percent" current={sortKey} dir={sortDir} />
               </SortableHeader>
+              <th className="px-5 py-2.5 text-xs font-medium text-text-muted uppercase tracking-wider">Disk</th>
               <SortableHeader label="Status" onClick={() => handleSort('status')} active={sortKey === 'status'}>
                 <SortIcon col="status" current={sortKey} dir={sortDir} />
               </SortableHeader>
@@ -143,26 +144,27 @@ export function HostTable({ hosts, isLoading }: Props) {
                 transition={{ delay: Math.min(i * 0.02, 0.2) }}
                 className="group border-b border-line/50 last:border-0 hover:bg-elevated/50 transition-colors"
               >
-                <td className="px-5 py-2.5 font-medium text-slate-200">{host.metrics.hostname}</td>
-                <td className="px-5 py-2.5 text-slate-400">{host.metrics.os}</td>
+                <td className="px-5 py-3 font-medium text-text-primary">{host.metrics.hostname}</td>
+                <td className="px-5 py-3 text-text-secondary">{host.metrics.os}</td>
                 <td className="px-5 py-2.5">
-                  <span className={cn('tabular-nums', host.metrics.cpu_usage_percent > 80 ? 'text-rose-400' : 'text-slate-300')}>
+                  <span className={cn('tabular-nums', host.metrics.cpu_usage_percent > 80 ? 'text-rose-500' : 'text-text-secondary')}>
                     {formatPercent(host.metrics.cpu_usage_percent)}
                   </span>
                 </td>
                 <td className="px-5 py-2.5">
-                  <span className={cn('tabular-nums', host.metrics.memory.used_percent > 85 ? 'text-amber-400' : 'text-slate-300')}>
+                  <span className={cn('tabular-nums', host.metrics.memory.used_percent > 85 ? 'text-amber-500' : 'text-text-secondary')}>
                     {formatPercent(host.metrics.memory.used_percent)}
                   </span>
                 </td>
+                <td className="px-5 py-3 tabular-nums text-text-secondary">{host.metrics.disks[0] ? formatPercent(host.metrics.disks[0].used_percent) : '—'}</td>
                 <td className="px-5 py-2.5">
                   <Badge variant={statusVariant(host.status)}>{host.status === 'active' ? 'Active' : 'Stale'}</Badge>
                 </td>
-                <td className="px-5 py-2.5 text-slate-500 tabular-nums">{formatRelativeTime(host.metrics.timestamp)}</td>
+                <td className="px-5 py-3 text-text-muted tabular-nums">{formatRelativeTime(host.metrics.timestamp)}</td>
                 <td className="px-5 py-2.5">
                   <Link
                     to={`/hosts/${host.metrics.hostname}`}
-                    className="inline-flex items-center gap-1 text-xs text-accent opacity-0 transition-opacity group-hover:opacity-100"
+                    className="inline-flex items-center gap-1 text-xs text-accent opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                   >
                     View <ExternalLink className="h-3 w-3" />
                   </Link>
@@ -198,14 +200,10 @@ interface SortableHeaderProps {
 
 function SortableHeader({ label, children, onClick, active }: SortableHeaderProps) {
   return (
-    <th
-      className="px-5 py-2.5 text-xs font-medium text-slate-500 uppercase tracking-wider cursor-pointer select-none hover:text-slate-300 transition-colors"
-      onClick={onClick}
-    >
-      <span className="inline-flex items-center gap-1">
-        {label}
-        <span className={active ? 'text-accent-bright' : 'text-slate-600'}>{children}</span>
-      </span>
+    <th className="px-5 py-2.5 text-left">
+      <button type="button" onClick={onClick} className="inline-flex items-center gap-1 text-xs font-medium uppercase tracking-wider text-text-muted transition-colors hover:text-text-primary">
+        {label}<span className={active ? 'text-accent-bright' : 'text-text-muted'}>{children}</span>
+      </button>
     </th>
   );
 }
