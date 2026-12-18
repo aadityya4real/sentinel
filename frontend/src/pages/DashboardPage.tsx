@@ -2,7 +2,7 @@
 import { motion } from 'framer-motion';
 import { Cpu, MemoryStick, Server, Activity, AlertTriangle, Wifi, ArrowUpRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useOverview, useHosts, useHistory } from '@/services/api/dashboard';
+import { useOverview, useHosts, useHistories } from '@/services/api/dashboard';
 import { useEvents } from '@/services/api/events';
 import { getRefreshInterval } from '@/services/api/refresh';
 import { useMetricStream } from '@/hooks/useMetricStream';
@@ -11,20 +11,12 @@ import { InfChart } from '@/components/dashboard/InfChart';
 import { RecentEventsTimeline } from '@/components/dashboard/RecentEventsTimeline';
 import { HostTable } from '@/components/dashboard/HostTable';
 import { StreamStatusBadge } from '@/components/dashboard/StreamStatusBadge';
+import { selectPrimaryDisk } from '@/lib/disk';
+import { formatBytes } from '@/lib/format';
+import { diskHistoryPoints, gpuDevicesForHosts, metricHistoryPoints, metricsForHost } from '@/lib/dashboardHistory';
+import { gpuDeviceTypeLabel, gpuMemoryTypeLabel } from '@/lib/gpuLabels';
 
 /* ── helpers ─────────────────────────────────────────── */
-
-interface ChartPoint {
-  timestamp: string;
-  value: number;
-}
-
-function calcTrend(before: number, after: number) {
-  if (before <= 0) return { direction: 'flat' as const, value: 0 };
-  const diff = ((after - before) / before) * 100;
-  const dir = Math.abs(diff) < 2 ? ('flat' as const) : diff > 0 ? ('up' as const) : ('down' as const);
-  return { direction: dir, value: Math.round(Math.abs(diff)) };
-}
 
 /* ── page ────────────────────────────────────────────── */
 
@@ -37,128 +29,44 @@ export default function DashboardPage() {
 
   const connected = wsState === 'connected';
   const hosts = hostsData?.hosts ?? [];
+  const gpuDevices = gpuDevicesForHosts(hosts);
   const loading = oLoading || hLoading;
   const anyError = oError || hError || eError;
   const historyRefreshInterval = connected || wsState === 'mock' ? false : getRefreshInterval();
 
-  /* ── history queries — called at top level so React Query can manage them ── */
-  const firstFourHostnames = hosts.slice(0, 4).map((h) => h.metrics.hostname);
-
-  // We always call hooks for a fixed set of hostnames to keep the hook call count stable.
-  // If there are fewer than 4 hosts we alias them; extra ones resolve to empty strings
-  // and the query simply returns no results.
-  const n1 = firstFourHostnames[0] ?? '';
-  const n2 = firstFourHostnames[1] ?? '';
-  const n3 = firstFourHostnames[2] ?? '';
-  const n4 = firstFourHostnames[3] ?? '';
-
-  const h1 = useHistory(n1, 100, historyRefreshInterval);
-  const h2 = useHistory(n2, 100, historyRefreshInterval);
-  const h3 = useHistory(n3, 100, historyRefreshInterval);
-  const h4 = useHistory(n4, 100, historyRefreshInterval);
-
-  /* ── prefers WebSocket buffer when available ── */
-  const hasBuffer = buffer.length > 2;
-
-  /* ── build chart data from real history API or WS buffer ── */
-  const cpuData = useMemo<ChartPoint[]>(() => {
-    if (hasBuffer && buffer.length > 2) {
-      return buffer.map((m) => ({
-        timestamp: new Date(m.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-        value: m.cpu_usage_percent,
-      }));
-    }
-    let points: ChartPoint[] = [];
-    for (const hist of [h1.data, h2.data, h3.data, h4.data]) {
-      if (!hist?.metrics?.length) continue;
-      for (const m of hist.metrics) {
-        points.push({
-          timestamp: new Date(m.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-          value: m.cpu_usage_percent,
-        });
-      }
-    }
-    return points;
-  }, [hasBuffer, buffer, h1.data, h2.data, h3.data, h4.data]);
-
-  const memData = useMemo<ChartPoint[]>(() => {
-    if (hasBuffer && buffer.length > 2) {
-      return buffer.map((m) => ({
-        timestamp: new Date(m.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-        value: m.memory.used_percent,
-      }));
-    }
-    let points: ChartPoint[] = [];
-    for (const hist of [h1.data, h2.data, h3.data, h4.data]) {
-      if (!hist?.metrics?.length) continue;
-      for (const m of hist.metrics) {
-        points.push({
-          timestamp: new Date(m.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-          value: m.memory.used_percent,
-        });
-      }
-    }
-    return points;
-  }, [hasBuffer, buffer, h1.data, h2.data, h3.data, h4.data]);
-
-  const diskData = useMemo<ChartPoint[]>(() => {
-    if (hasBuffer && buffer.length > 2) {
-      return buffer.filter((m) => m.disks.length > 0).map((m) => ({
-        timestamp: new Date(m.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-        value: m.disks[0].used_percent,
-      }));
-    }
-    let points: ChartPoint[] = [];
-    for (const hist of [h1.data, h2.data, h3.data, h4.data]) {
-      if (!hist?.metrics?.length) continue;
-      for (const m of hist.metrics) {
-        if (!m.disks[0]) continue;
-        points.push({
-          timestamp: new Date(m.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-          value: m.disks[0].used_percent,
-        });
-      }
-    }
-    return points;
-  }, [hasBuffer, buffer, h1.data, h2.data, h3.data, h4.data]);
-
-  /* ── sparklines & trends ── */
-  const displayCpuSpark = hasBuffer
-    ? buffer.slice(-15).map((m) => m.cpu_usage_percent)
-    : cpuData.map((p) => p.value);
-  const displayMemSpark = hasBuffer
-    ? buffer.slice(-15).map((m) => m.memory.used_percent)
-    : memData.map((p) => p.value);
-
-  const latestCpu = hasBuffer
-    ? buffer[buffer.length - 1].cpu_usage_percent
-    : (displayCpuSpark[displayCpuSpark.length - 1] ?? hosts[0]?.metrics.cpu_usage_percent);
-  const prevCpu = hasBuffer && buffer.length > 10
-    ? buffer[buffer.length - 11].cpu_usage_percent
-    : (displayCpuSpark[0] ?? latestCpu);
-  const latestMem = hasBuffer
-    ? buffer[buffer.length - 1].memory.used_percent
-    : (displayMemSpark[displayMemSpark.length - 1] ?? hosts[0]?.metrics.memory.used_percent);
-  const prevMem = hasBuffer && buffer.length > 10
-    ? buffer[buffer.length - 11].memory.used_percent
-    : (displayMemSpark[0] ?? latestMem);
-  const trendCPU = prevCpu === undefined || latestCpu === undefined ? undefined : calcTrend(prevCpu, latestCpu);
-  const trendMem = prevMem === undefined || latestMem === undefined ? undefined : calcTrend(prevMem, latestMem);
-
+  const chartHosts = hosts.slice(0, 4);
+  const historyQueries = useHistories(chartHosts.map((host) => host.metrics.hostname), 100, historyRefreshInterval);
+  const hostCharts = useMemo(() => chartHosts.map((host, index) => {
+    const hostname = host.metrics.hostname;
+    const history = historyQueries[index]?.data;
+    const liveMetrics = connected ? buffer.filter((metric) => metric.hostname === hostname) : [];
+    const metrics = metricsForHost(history, hostname, liveMetrics);
+    const disk = selectPrimaryDisk(host.metrics.disks ?? []);
+    return {
+      hostname,
+      status: host.status,
+      cpu: metricHistoryPoints(metrics, 'cpu'),
+      memory: metricHistoryPoints(metrics, 'memory'),
+      disk: diskHistoryPoints(metrics, disk, hostname),
+      diskLabel: disk ? `${disk.filesystem} · ${disk.path}` : 'No selected filesystem',
+      loading: historyQueries[index]?.isLoading ?? false,
+      error: historyQueries[index]?.isError ?? false,
+    };
+  }), [chartHosts, historyQueries, buffer, connected]);
   /* ── card values ── */
   const activeCount = hosts.filter((h) => h.status === 'active').length;
   const staleCount = hosts.filter((h) => h.status === 'stale').length;
   const totalCount = overview?.total_hosts ?? hosts.length;
-  const cpuAverage = overview?.average_cpu_usage_percent ?? (hosts.length ? hosts.reduce((sum, host) => sum + host.metrics.cpu_usage_percent, 0) / hosts.length : undefined);
-  const memoryAverage = overview?.average_memory_usage_percent ?? (hosts.length ? hosts.reduce((sum, host) => sum + host.metrics.memory.used_percent, 0) / hosts.length : undefined);
+  const cpuValues = hosts.flatMap((host) => host.metrics.cpu_usage_percent == null ? [] : [host.metrics.cpu_usage_percent]);
+  const memoryValues = hosts.flatMap((host) => host.metrics.memory?.used_percent == null ? [] : [host.metrics.memory.used_percent]);
+  const cpuAverage = overview?.average_cpu_usage_percent ?? (cpuValues.length ? cpuValues.reduce((sum, value) => sum + value, 0) / cpuValues.length : undefined);
+  const memoryAverage = overview?.average_memory_usage_percent ?? (memoryValues.length ? memoryValues.reduce((sum, value) => sum + value, 0) / memoryValues.length : undefined);
   const cpuValue = oError && hosts.length === 0 ? 'Unavailable' : cpuAverage === undefined ? 'No telemetry' : `${Math.round(cpuAverage)}%`;
   const memoryValue = oError && hosts.length === 0 ? 'Unavailable' : memoryAverage === undefined ? 'No telemetry' : `${Math.round(memoryAverage)}%`;
   const activeValue = hError && !hostsData ? 'Unavailable' : String(overview?.active_hosts ?? activeCount);
   const offlineCount = Math.max(0, totalCount - (overview?.active_hosts ?? activeCount));
   const staleValue = hError && !hostsData ? 'Unavailable' : String(offlineCount);
   const infrastructureState = totalCount === 0 ? 'Awaiting telemetry' : offlineCount > 0 ? 'Needs attention' : 'All systems healthy';
-  const historyLoading = [h1, h2, h3, h4].some((history) => history.isLoading);
-
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mx-auto max-w-[1600px] space-y-5 sm:space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -191,21 +99,52 @@ export default function DashboardPage() {
         <MetricCard data={{ label: 'Online hosts', value: activeValue, icon: Wifi, sparklineData: [], accentColor: 'text-emerald-500' }} isLoading={loading} index={1} />
         <MetricCard data={{ label: 'Offline / stale', value: staleValue, icon: AlertTriangle, sparklineData: [], critical: staleCount > 0, accentColor: staleCount > 0 ? 'text-rose-500' : 'text-text-muted' }} isLoading={loading} index={2} />
         <MetricCard data={{ label: 'Critical alerts', value: 'Unavailable', supportingText: 'Alert service is not connected', icon: AlertTriangle, sparklineData: [], accentColor: 'text-amber-500' }} isLoading={false} index={3} />
-        <MetricCard data={{ label: 'CPU average', value: cpuValue, icon: Cpu, sparklineData: displayCpuSpark, trend: displayCpuSpark.length > 1 ? trendCPU : undefined, accentColor: 'text-accent-bright' }} isLoading={loading} index={4} />
-        <MetricCard data={{ label: 'Memory average', value: memoryValue, icon: MemoryStick, sparklineData: displayMemSpark, trend: displayMemSpark.length > 1 ? trendMem : undefined, accentColor: 'text-violet-500' }} isLoading={loading} index={5} />
+        <MetricCard data={{ label: 'CPU average', value: cpuValue, icon: Cpu, sparklineData: [], accentColor: 'text-accent-bright' }} isLoading={loading} index={4} />
+        <MetricCard data={{ label: 'Memory average', value: memoryValue, icon: MemoryStick, sparklineData: [], accentColor: 'text-violet-500' }} isLoading={loading} index={5} />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <InfChart title="CPU utilization" data={cpuData} color="var(--accent)" unit="%" isLoading={loading || (historyLoading && cpuData.length === 0 && !hasBuffer)} emptyMessage={hError && !hostsData ? 'Telemetry unavailable' : 'No data yet'} />
-        <InfChart title="Memory utilization" data={memData} color="var(--accent-cyan)" unit="%" isLoading={loading || (historyLoading && memData.length === 0 && !hasBuffer)} emptyMessage={hError && !hostsData ? 'Telemetry unavailable' : 'No data yet'} />
+      {gpuDevices.length > 0 && (
+        <section className="space-y-3">
+          <div><h2 className="text-sm font-semibold text-text-primary">GPU devices</h2><p className="mt-1 text-xs text-text-muted">Separate live readings for each detected device.</p></div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {gpuDevices.map(({ hostname, gpu }) => (
+              <Link key={`${hostname}:${gpu.device_id}`} to={`/hosts/${hostname}`} className="card block p-4 transition hover:border-accent/40">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0"><p className="text-xs text-text-muted">{hostname} · GPU {gpu.index} · {gpuDeviceTypeLabel(gpu)}</p><p className="mt-1 truncate text-sm font-semibold text-text-primary">{gpu.name}</p><p className="mt-1 truncate text-[11px] text-text-muted">{gpu.vendor} · {gpu.model}</p></div>
+                  <Cpu className="h-4 w-4 shrink-0 text-accent-bright" />
+                </div>
+                <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
+                  {gpu.utilization_percent !== undefined && <div className="rounded-lg bg-elevated p-2"><p className="text-text-muted">Utilization</p><p className="mt-1 font-semibold text-text-primary">{gpu.utilization_percent.toFixed(1)}%</p></div>}
+                  {gpu.memory_used_bytes !== undefined && gpu.memory_total_bytes !== undefined && <div className="rounded-lg bg-elevated p-2"><p className="text-text-muted">{gpuMemoryTypeLabel(gpu)}</p><p className="mt-1 font-semibold text-text-primary">{formatBytes(gpu.memory_used_bytes)} / {formatBytes(gpu.memory_total_bytes)}</p></div>}
+                  {gpu.temperature_celsius !== undefined && <div className="rounded-lg bg-elevated p-2"><p className="text-text-muted">Temperature</p><p className="mt-1 font-semibold text-text-primary">{gpu.temperature_celsius.toFixed(1)} °C</p></div>}
+                  {gpu.power_watts !== undefined && <div className="rounded-lg bg-elevated p-2"><p className="text-text-muted">Power</p><p className="mt-1 font-semibold text-text-primary">{gpu.power_watts.toFixed(1)} W</p></div>}
+                  {gpu.fan_speed_percent !== undefined && <div className="rounded-lg bg-elevated p-2"><p className="text-text-muted">Fan</p><p className="mt-1 font-semibold text-text-primary">{gpu.fan_speed_percent.toFixed(1)}%</p></div>}
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {chartHosts.length === 0 && !loading && (
+        <div className="card p-5 text-sm text-text-muted">{hError && !hostsData ? 'Host history is unavailable.' : 'No host history is available yet.'}</div>
+      )}
+      <div className="space-y-5">
+        {hostCharts.map((chart) => (
+          <section key={chart.hostname} className="space-y-3">
+            <div className="flex items-baseline gap-2"><h2 className="text-sm font-semibold text-text-primary">{chart.hostname}</h2><span className="text-[11px] text-text-muted">{chart.status} · host-specific history</span></div>
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+              <InfChart title="CPU utilization" subtitle={chart.hostname} data={chart.cpu} color="var(--accent)" unit="%" isLoading={loading || (chart.loading && chart.cpu.length === 0)} emptyMessage={chart.error ? `History unavailable for ${chart.hostname}` : `No CPU history for ${chart.hostname}`} />
+              <InfChart title="Memory utilization" subtitle={chart.hostname} data={chart.memory} color="var(--accent-cyan)" unit="%" isLoading={loading || (chart.loading && chart.memory.length === 0)} emptyMessage={chart.error ? `History unavailable for ${chart.hostname}` : `No memory history for ${chart.hostname}`} />
+              <InfChart title="Disk utilization" subtitle={`${chart.hostname} · ${chart.diskLabel}`} data={chart.disk} color="var(--accent-cyan)" unit="%" isLoading={loading || (chart.loading && chart.disk.length === 0)} emptyMessage={chart.error ? `History unavailable for ${chart.hostname}` : `No history for ${chart.hostname} · ${chart.diskLabel}`} />
+            </div>
+          </section>
+        ))}
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="xl:col-span-2">{hError && !hostsData ? <div className="card p-5 text-sm text-rose-500">Host data unavailable</div> : <HostTable hosts={hosts} isLoading={loading} />}</div>
-        <div className="space-y-4">
-          <InfChart title="Disk utilization" data={diskData} color="var(--accent-cyan)" unit="%" isLoading={loading || (historyLoading && diskData.length === 0 && !hasBuffer)} emptyMessage={hError && !hostsData ? 'Telemetry unavailable' : 'No disk telemetry yet'} />
-          <RecentEventsTimeline events={events} isLoading={eLoading} isUnavailable={eError && !eventData} />
-        </div>
+        <RecentEventsTimeline events={events} isLoading={eLoading} isUnavailable={eError && !eventData} />
       </div>
     </motion.div>
   );

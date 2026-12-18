@@ -2,12 +2,15 @@ package middleware
 
 import (
 	"bufio"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestRequireBearerToken(t *testing.T) {
@@ -58,7 +61,9 @@ func TestCORSAllowsConfiguredOriginAndRejectsUnknownOrigin(t *testing.T) {
 			t.Fatalf("allow origin=%q, want %q", got, test.allowHeader)
 		}
 		wantCredentials := ""
-		if test.allowHeader != "" { wantCredentials = "true" }
+		if test.allowHeader != "" {
+			wantCredentials = "true"
+		}
 		if got := response.Header().Get("Access-Control-Allow-Credentials"); got != wantCredentials {
 			t.Fatalf("allow credentials=%q, want %q", got, wantCredentials)
 		}
@@ -115,5 +120,27 @@ func TestLoggingPreservesWebSocketHijacker(t *testing.T) {
 	handler.ServeHTTP(writer, request)
 	if !called {
 		t.Fatal("WebSocket request did not reach handler")
+	}
+}
+
+func TestRecoveryDoesNotExposePanicValue(t *testing.T) {
+	const sensitive = "synthetic-secret-that-must-not-reach-client"
+	observedLogs, logs := observer.New(zap.ErrorLevel)
+	handler := Recovery(zap.New(observedLogs))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(sensitive)
+	}))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusInternalServerError)
+	}
+	if strings.Contains(response.Body.String(), sensitive) {
+		t.Fatal("panic value was exposed in the HTTP response")
+	}
+	if strings.TrimSpace(response.Body.String()) != "internal server error" {
+		t.Fatalf("response body = %q, want a generic error", response.Body.String())
+	}
+	if strings.Contains(fmt.Sprint(logs.All()[0].ContextMap()), sensitive) {
+		t.Fatal("panic value was exposed in structured logs")
 	}
 }

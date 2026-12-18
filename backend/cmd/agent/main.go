@@ -14,7 +14,9 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -37,6 +39,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "create collector: %v\n", err)
 		os.Exit(1)
 	}
+	defer func() { _ = collector.Close() }()
 	endpoint, err := metricsEndpoint(os.Getenv("SENTINEL_API_URL"))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "configure API endpoint: %v\n", err)
@@ -50,7 +53,7 @@ func main() {
 	client := newAPIClient()
 
 	if err := collectAndSend(ctx, collector, client, endpoint, token); err != nil {
-		log.Printf("send metrics: %v", err)
+		logAgentError(err)
 	}
 
 	ticker := time.NewTicker(collectionInterval)
@@ -62,7 +65,7 @@ func main() {
 			return
 		case <-ticker.C:
 			if err := collectAndSend(ctx, collector, client, endpoint, token); err != nil {
-				log.Printf("send metrics: %v", err)
+				logAgentError(err)
 			}
 		}
 	}
@@ -104,7 +107,16 @@ func isLoopbackHost(host string) bool {
 func collectAndSend(ctx context.Context, collector agent.Collector, client *http.Client, endpoint, token string) error {
 	metrics, err := collector.Collect(ctx)
 	if err != nil {
-		return fmt.Errorf("collect metrics: %w", err)
+		var collectionError *agent.CollectionError
+		if !errors.As(err, &collectionError) {
+			return fmt.Errorf("collect metrics: %w", err)
+		}
+		reportCollectionFailures(collectionError.Failures)
+		if collectionError.NoMetrics {
+			return err
+		}
+	} else {
+		reportCollectionFailures(nil)
 	}
 
 	var lastErr error
@@ -129,6 +141,66 @@ func collectAndSend(ctx context.Context, collector agent.Collector, client *http
 		}
 	}
 	return fmt.Errorf("failed after %d attempts: %w", maxSendAttempts, lastErr)
+}
+
+type collectionFailureReporter struct {
+	mu         sync.Mutex
+	active     map[string]struct{}
+	logMessage func(string, ...any)
+}
+
+func newCollectionFailureReporter(logMessage func(string, ...any)) *collectionFailureReporter {
+	return &collectionFailureReporter{active: make(map[string]struct{}), logMessage: logMessage}
+}
+
+func (r *collectionFailureReporter) report(failures []agent.CollectorFailure) {
+	current := make(map[string]error, len(failures))
+	for _, failure := range failures {
+		if failure.Component == "" || failure.Err == nil {
+			continue
+		}
+		current[failure.Component] = failure.Err
+	}
+	components := make([]string, 0, len(current))
+	for component := range current {
+		components = append(components, component)
+	}
+	sort.Strings(components)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, component := range components {
+		if _, wasActive := r.active[component]; wasActive {
+			continue
+		}
+		r.logMessage("metric collector unavailable", "component", component, "error", current[component])
+		r.active[component] = struct{}{}
+	}
+	for component := range r.active {
+		if _, stillActive := current[component]; stillActive {
+			continue
+		}
+		r.logMessage("metric collector recovered", "component", component)
+		delete(r.active, component)
+	}
+}
+
+var collectionFailures = newCollectionFailureReporter(func(message string, fields ...any) {
+	log.Printf("%s: %v", message, fields)
+})
+
+func reportCollectionFailures(failures []agent.CollectorFailure) {
+	collectionFailures.report(failures)
+}
+
+func logAgentError(err error) {
+	var collectionError *agent.CollectionError
+	if errors.As(err, &collectionError) {
+		// Collector failures were already emitted once per degraded component
+		// transition by collectionFailureReporter.
+		return
+	}
+	log.Printf("send metrics: %v", err)
 }
 
 type apiResponseError struct {

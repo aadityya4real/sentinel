@@ -31,7 +31,9 @@ API
      React Dashboard
 ```
 
-The Go API validates and stores submitted telemetry, updates the Redis latest-state cache, and broadcasts live metric updates. PostgreSQL is the source for historical event queries. Replay and Time Machine query stored events when requested; there are no periodic snapshots or background AI workers. The React/Vite frontend reads dashboard, host history, event, replay, and Time Machine APIs and consumes the WebSocket stream.
+The Go API validates and stores submitted telemetry, updates the Redis latest-state cache, and broadcasts live metric updates. PostgreSQL is the source for historical event queries. Replay and the point-in-time Time Machine API query stored events when requested; the current Time Machine playback page reads bounded per-host metric history. There are no periodic snapshots or background AI workers. The React/Vite frontend reads dashboard, host history, event, replay, and Time Machine APIs and consumes the WebSocket stream.
+
+The agent samples aggregate CPU over a 250 ms window, then collects a full snapshot every five seconds. It sends the snapshot over HTTP with the configured Bearer token and retries transient delivery failures up to three times. The API validates host, timestamp, percentages, capacities, and optional GPU values before an atomic PostgreSQL transaction writes the metric row and matching immutable metric event. Latest host inventory and history APIs read PostgreSQL. Redis keeps a five-minute latest-state projection, but a Redis write failure does not undo a committed metric; Redis is not the source used by the history query. WebSocket delivery is best effort after persistence. Host active status is calculated from the newest stored collection timestamp, with a 30-second freshness window.
 
 The Compose file starts PostgreSQL and Redis for local development. The backend and agent are Go processes started separately, and the frontend is a Vite development server.
 
@@ -90,6 +92,14 @@ The Compose file starts PostgreSQL and Redis for local development. The backend 
 
    The agent defaults to `http://localhost:8080`; `SENTINEL_API_URL` can point it at another API. Remote agent endpoints must use HTTPS.
 
+   On Windows PowerShell 5.1, the repository includes a launcher that loads `backend/.env.agent-token` relative to the script directory, so it works regardless of the current directory. From the repository root, run:
+
+   ```powershell
+   .\backend\start-agent-windows.ps1
+   ```
+
+   To validate the token file and executable without launching the agent, add `-PreflightOnly`.
+
 6. Start the frontend in another terminal:
 
    ```bash
@@ -102,7 +112,7 @@ The Compose file starts PostgreSQL and Redis for local development. The backend 
 
 ### Environment loading
 
-The root `.env` is read by Docker Compose for `${...}` substitutions. Go does not load that file: export the values into the backend and agent process environments as shown above, or configure them through your process manager. `frontend/.env` is read by Vite; only `VITE_` variables are available to browser code, and their values are public in the built frontend. Never put server secrets in frontend variables. Open the frontend and sign in with `SENTINEL_ADMIN_PASSWORD`; the browser receives an HttpOnly session cookie and never receives the administrator credential after login, `SENTINEL_API_TOKEN`, or the provider key. Local development uses a non-Secure cookie over localhost; production requires HTTPS and uses a Secure `__Host-` cookie.
+The root `.env` is read by Docker Compose for `${...}` substitutions. Go does not load that file: export the values into the backend and agent process environments as shown above, or configure them through your process manager. `SENTINEL_DASHBOARD_EXCLUDED_HOSTS` optionally accepts a comma-separated list of exact hostnames to omit from dashboard overview counts and the latest host inventory. It does not remove or hide metric history and does not automatically hide stale hosts. For a local database seeded with the current integration fixtures, the observed fixture names can be excluded with `collector-integration-test,event-store-integration-test,redis-cache-verification,redis-monitor-test`. The setting is empty by default. `frontend/.env` is read by Vite; only `VITE_` variables are available to browser code, and their values are public in the built frontend. Never put server secrets in frontend variables. Open the frontend and sign in with `SENTINEL_ADMIN_PASSWORD`; the browser receives an HttpOnly session cookie and never receives the administrator credential after login, `SENTINEL_API_TOKEN`, or the provider key. Local development uses a non-Secure cookie over localhost; production requires HTTPS and uses a Secure `__Host-` cookie.
 
 The root `.env.example` is the canonical reference for application, agent, authentication, CORS, PostgreSQL, Redis, AI, and frontend variables. `frontend/.env.example` contains only the Vite subset used by the frontend.
 
@@ -148,12 +158,13 @@ go test ./...
 go vet ./...
 ```
 
-The PostgreSQL ingestion integration test is opt-in. Set `SENTINEL_TEST_DATABASE_URL` to a disposable test database connection before running `go test ./...`; it verifies immutable ingestion/retry behavior against PostgreSQL. Without that variable, the test skips.
+PostgreSQL storage integration tests are opt-in. Set `SENTINEL_TEST_DATABASE_URL` to a disposable test database connection before running `go test ./...`; they verify ingestion idempotency and dashboard inventory/history filtering. Without that variable, the tests skip.
 
 Frontend production build and TypeScript check:
 
 ```bash
 cd frontend
+npm test
 npm run build
 npm run typecheck
 npm run security:public-secrets
@@ -182,8 +193,14 @@ sentinel/
 ## Current limitations
 
 - Network throughput is not currently collected.
+- Host identity is currently the reported hostname. Two separate machines reporting the same hostname share one database identity, while a hostname change creates a new identity and history. Unique machine identity requires an additive protocol and storage design.
 - Backend session state is in memory and supports one backend instance only.
 - AI analysis is optional and runs only when requested.
+- A Windows host and its WSL2 guest can report the same passed-through physical GPU as separate host telemetry. SENTINEL keeps host histories isolated and does not currently reconcile physical devices across hosts; do not sum those rows as a physical GPU inventory.
+- Dashboard overview and latest host inventory exclude only exact names configured by `SENTINEL_DASHBOARD_EXCLUDED_HOSTS`. Metric history and WebSocket broadcasts remain unfiltered; the frontend now updates only hosts already present in the filtered inventory.
+- Backend startup applies pending non-empty embedded migrations automatically. Empty migration files are skipped and not entered in the ledger. Review and back up the target database before starting a backend version that adds a migration.
+- Time Machine replays stored rows from the per-host metrics history API. It does not interpolate missing samples. The range is limited to seven days and 1,000 returned samples; CPU per-core use, CPU model/frequency, swap, platform, and architecture are not in the stored metric schema. GPU sensor values absent from older snapshots remain unavailable.
+- GPU support depends on platform and driver interfaces. NVIDIA NVML is loaded optionally; Intel telemetry is best-effort via Windows DXGI/WMI counters or Linux i915 DRM/PMU and hwmon interfaces. Missing drivers, permissions, or sensors can leave readings absent. Real hardware and driver combinations still require manual verification.
 - Migration `003_create_servers_and_events.sql` creates legacy tables unused by current runtime code. Existing deployment data status is unknown, so cleanup requires a deployment-specific data decision; migration 003 remains unchanged.
 - The frontend development dependency tree still has `braces` (high) and `postcss-selector-parser` (moderate) advisories through Tailwind 3's build toolchain. Production dependencies have no known advisories. Current npm remediation requires moving to Tailwind 4, a major compatibility change, so these development-only issues remain documented.
 

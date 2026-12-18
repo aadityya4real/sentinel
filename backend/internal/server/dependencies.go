@@ -85,7 +85,7 @@ func buildDependencies(cfg *config.Config, db *database.Database, redisClient *r
 		return nil, fmt.Errorf("create collector service: %w", err)
 	}
 
-	dashboardRepository, err := storage.NewPostgreSQLDashboardRepository(db.Pool)
+	dashboardRepository, err := storage.NewPostgreSQLDashboardRepository(db.Pool, cfg.DashboardExcludedHosts...)
 	if err != nil {
 		return nil, fmt.Errorf("create dashboard repository: %w", err)
 	}

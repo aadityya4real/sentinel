@@ -117,10 +117,7 @@ func (h *Hub) Publish(ctx context.Context, metrics agent.Metrics) error {
 	if h.closed.Load() {
 		return nil
 	}
-	payload, err := json.Marshal(struct {
-		Type    string        `json:"type"`
-		Payload agent.Metrics `json:"payload"`
-	}{Type: "metrics", Payload: metrics})
+	payload, err := marshalMetricsUpdate(metrics)
 	if err != nil {
 		return err
 	}
@@ -132,6 +129,17 @@ func (h *Hub) Publish(ctx context.Context, metrics agent.Metrics) error {
 		h.log.Debug("broadcast buffer full, dropping metric", zap.String("hostname", metrics.Hostname))
 	}
 	return nil
+}
+
+func marshalMetricsUpdate(metrics agent.Metrics) ([]byte, error) {
+	payload, err := json.Marshal(struct {
+		Type    string        `json:"type"`
+		Payload agent.Metrics `json:"payload"`
+	}{Type: "metrics", Payload: metrics})
+	if err != nil {
+		return nil, err
+	}
+	return payload, nil
 }
 
 // ClientCount returns the current number of connected clients.

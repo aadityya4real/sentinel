@@ -155,10 +155,67 @@ func TestServiceRecordDoesNotFailWhenBroadcastFails(t *testing.T) {
 	}
 }
 
+func TestValidateAcceptsPartialSnapshotsWithoutInventingMissingReadings(t *testing.T) {
+	noReadings := validMetrics()
+	noReadings.CPUUsagePercent, noReadings.Memory, noReadings.Disks = nil, nil, nil
+	if err := Validate(noReadings); err == nil {
+		t.Fatal("Validate() accepted a snapshot with no resource readings")
+	}
+	cases := []struct {
+		name   string
+		mutate func(*agent.Metrics)
+	}{
+		{name: "CPU only", mutate: func(m *agent.Metrics) { m.Memory, m.Disks = nil, nil }},
+		{name: "memory only", mutate: func(m *agent.Metrics) { m.CPUUsagePercent, m.Disks = nil, nil }},
+		{name: "disk only", mutate: func(m *agent.Metrics) { m.CPUUsagePercent, m.Memory = nil, nil }},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			metrics := validMetrics()
+			test.mutate(&metrics)
+			if err := Validate(metrics); err != nil {
+				t.Fatalf("Validate() rejected valid partial snapshot: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateStillRejectsInvalidMandatoryIdentityAndPresentReadings(t *testing.T) {
+	metrics := validMetrics()
+	metrics.Hostname = "  "
+	if err := Validate(metrics); err == nil {
+		t.Fatal("Validate() accepted a snapshot without host identity")
+	}
+
+	metrics = validMetrics()
+	invalidCPU := 101.0
+	metrics.CPUUsagePercent = &invalidCPU
+	if err := Validate(metrics); err == nil {
+		t.Fatal("Validate() accepted an out-of-range CPU reading")
+	}
+}
+
+func TestServiceRecordsPartialSnapshotWithExplicitEmptyDiskList(t *testing.T) {
+	store := &memoryIngestionStore{}
+	service, err := NewService(store, &memoryCache{}, &memoryBroadcaster{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics := validMetrics()
+	metrics.Memory = nil
+	metrics.Disks = nil
+	if err := service.Record(context.Background(), metrics); err != nil {
+		t.Fatalf("Record() rejected valid CPU-only snapshot: %v", err)
+	}
+	if store.metrics.Memory != nil || store.metrics.CPUUsagePercent == nil || store.metrics.Disks == nil || len(store.metrics.Disks) != 0 {
+		t.Fatalf("stored partial metrics = %+v; want absent memory and explicit empty disk list", store.metrics)
+	}
+}
+
 func validMetrics() agent.Metrics {
 	return agent.Metrics{
-		CPUUsagePercent: 25.5,
-		Memory: agent.MemoryUsage{
+		CPUUsagePercent: float64Pointer(25.5),
+		Memory: &agent.MemoryUsage{
 			TotalBytes:     16 * 1024,
 			UsedBytes:      8 * 1024,
 			AvailableBytes: 8 * 1024,
@@ -177,3 +234,5 @@ func validMetrics() agent.Metrics {
 		Timestamp:     time.Now().UTC(),
 	}
 }
+
+func float64Pointer(value float64) *float64 { return &value }

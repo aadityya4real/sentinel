@@ -37,6 +37,24 @@ func (s *PostgreSQLIngestionStore) StoreMetricAndEvent(ctx context.Context, metr
 	if err != nil {
 		return fmt.Errorf("marshal disk usage: %w", err)
 	}
+	gpus, err := json.Marshal(metrics.GPUs)
+	if err != nil {
+		return fmt.Errorf("marshal GPU usage: %w", err)
+	}
+	if metrics.GPUs == nil {
+		gpus = []byte("[]")
+	}
+	var cpuUsage any
+	var memoryTotal, memoryUsed, memoryAvailable, memoryPercent any
+	if metrics.CPUUsagePercent != nil {
+		cpuUsage = *metrics.CPUUsagePercent
+	}
+	if metrics.Memory != nil {
+		memoryTotal = int64(metrics.Memory.TotalBytes)
+		memoryUsed = int64(metrics.Memory.UsedBytes)
+		memoryAvailable = int64(metrics.Memory.AvailableBytes)
+		memoryPercent = metrics.Memory.UsedPercent
+	}
 	metricPayload, err := json.Marshal(metrics)
 	if err != nil {
 		return fmt.Errorf("marshal metric event: %w", err)
@@ -60,8 +78,8 @@ func (s *PostgreSQLIngestionStore) StoreMetricAndEvent(ctx context.Context, metr
 	_, err = tx.Exec(ctx, `
 		INSERT INTO infrastructure_metrics (
 			hostname, operating_system, uptime_seconds, collected_at, cpu_usage_percent,
-			memory_total_bytes, memory_used_bytes, memory_available_bytes, memory_used_percent, disks
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			memory_total_bytes, memory_used_bytes, memory_available_bytes, memory_used_percent, disks, gpus
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (hostname, collected_at) DO UPDATE SET
 			operating_system = EXCLUDED.operating_system,
 			uptime_seconds = EXCLUDED.uptime_seconds,
@@ -70,17 +88,19 @@ func (s *PostgreSQLIngestionStore) StoreMetricAndEvent(ctx context.Context, metr
 			memory_used_bytes = EXCLUDED.memory_used_bytes,
 			memory_available_bytes = EXCLUDED.memory_available_bytes,
 			memory_used_percent = EXCLUDED.memory_used_percent,
-			disks = EXCLUDED.disks`,
+			disks = EXCLUDED.disks,
+			gpus = EXCLUDED.gpus`,
 		metrics.Hostname,
 		metrics.OS,
 		int64(metrics.UptimeSeconds),
 		metrics.Timestamp,
-		metrics.CPUUsagePercent,
-		int64(metrics.Memory.TotalBytes),
-		int64(metrics.Memory.UsedBytes),
-		int64(metrics.Memory.AvailableBytes),
-		metrics.Memory.UsedPercent,
+		cpuUsage,
+		memoryTotal,
+		memoryUsed,
+		memoryAvailable,
+		memoryPercent,
 		disks,
+		gpus,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert infrastructure metrics: %w", err)

@@ -1,4 +1,5 @@
 ﻿import { useQuery } from '@tanstack/react-query';
+import { useQueries } from '@tanstack/react-query';
 import { apiGet, USE_MOCK_DATA } from '@/services/http';
 import { withMockFallback } from '@/services/mock';
 import { mockOverview, mockHostsPage } from '@/services/mock/dashboard';
@@ -14,7 +15,11 @@ async function fetchHosts(limit = 100): Promise<HostsPage> {
 }
 
 async function fetchHistory(hostname: string, limit = 300): Promise<History> {
-  return apiGet<History>(`/api/v1/dashboard/hosts/${hostname}/metrics`, { limit });
+  return apiGet<History>(`/api/v1/dashboard/hosts/${encodeURIComponent(hostname)}/metrics`, { limit });
+}
+
+async function fetchHistoryRange(hostname: string, from: string, to: string, limit: number): Promise<History> {
+  return apiGet<History>(`/api/v1/dashboard/hosts/${encodeURIComponent(hostname)}/metrics`, { from, to, limit });
 }
 
 function isEmptyOverview(data: Overview): boolean {
@@ -55,5 +60,27 @@ export function useHistory(hostname: string, limit = 300, refetchInterval: numbe
     queryFn: () => fetchHistory(hostname, limit),
     enabled: !!hostname,
     refetchInterval,
+  });
+}
+
+/** Historical snapshots for one host and an explicit bounded time range. */
+export function useHistoryRange(hostname: string, from: string, to: string, limit = 1000) {
+  return useQuery({
+    queryKey: ['dashboard', 'hosts', hostname, 'history-range', from, to, limit],
+    queryFn: () => fetchHistoryRange(hostname, from, to, limit),
+    enabled: !!hostname && !!from && !!to,
+    staleTime: 30_000,
+    placeholderData: (previousData) => previousData?.hostname === hostname ? previousData : undefined,
+  });
+}
+
+export function useHistories(hostnames: string[], limit = 300, refetchInterval: number | false = false) {
+  return useQueries({
+    queries: hostnames.map((hostname) => ({
+      queryKey: ['dashboard', 'hosts', hostname, 'history', limit],
+      queryFn: () => fetchHistory(hostname, limit),
+      enabled: !!hostname,
+      refetchInterval,
+    })),
   });
 }

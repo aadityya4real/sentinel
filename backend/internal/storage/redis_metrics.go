@@ -29,7 +29,7 @@ func NewRedisLatestMetricsCache(client *goredis.Client) (*RedisLatestMetricsCach
 
 // Store serializes and stores the latest metric snapshot for the event's hostname.
 func (c *RedisLatestMetricsCache) Store(ctx context.Context, metrics agent.Metrics) error {
-	payload, err := json.Marshal(metrics)
+	payload, err := marshalCachedMetrics(metrics)
 	if err != nil {
 		return fmt.Errorf("marshal latest metrics: %w", err)
 	}
@@ -49,9 +49,21 @@ func (c *RedisLatestMetricsCache) Get(ctx context.Context, hostname string) (age
 		}
 		return agent.Metrics{}, fmt.Errorf("get latest metrics: %w", err)
 	}
-	var metrics agent.Metrics
-	if err := json.Unmarshal(raw, &metrics); err != nil {
+	metrics, err := unmarshalCachedMetrics(raw)
+	if err != nil {
 		return agent.Metrics{}, fmt.Errorf("unmarshal latest metrics: %w", err)
+	}
+	return metrics, nil
+}
+
+func marshalCachedMetrics(metrics agent.Metrics) ([]byte, error) {
+	return json.Marshal(metrics)
+}
+
+func unmarshalCachedMetrics(payload []byte) (agent.Metrics, error) {
+	var metrics agent.Metrics
+	if err := json.Unmarshal(payload, &metrics); err != nil {
+		return agent.Metrics{}, err
 	}
 	return metrics, nil
 }

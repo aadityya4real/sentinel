@@ -15,6 +15,8 @@ import (
 	"github.com/aadityya4real/sentinel/backend/internal/collector"
 )
 
+func testPointer[T any](value T) *T { return &value }
+
 func TestMetricsEndpoint(t *testing.T) {
 	endpoint, err := metricsEndpoint("")
 	if err != nil {
@@ -127,6 +129,31 @@ func TestCollectAndSendRetriesServerErrors(t *testing.T) {
 	}
 }
 
+func TestCollectAndSendPostsValidMetricsAlongsideOptionalCollectorFailure(t *testing.T) {
+	metrics := validAgentMetrics()
+	metrics.CPUUsagePercent = nil
+	metrics.Disks = nil
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var received agent.Metrics
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Errorf("decode partial metrics: %v", err)
+		}
+		if received.CPUUsagePercent != nil || received.Memory == nil || len(received.Disks) != 0 {
+			t.Errorf("received metrics = %+v; want CPU absent, memory preserved and no disks", received)
+		}
+		if err := collector.Validate(received); err != nil {
+			t.Errorf("backend validation rejected partial metrics: %v", err)
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	collectionErr := &agent.CollectionError{Failures: []agent.CollectorFailure{{Component: "CPU test", Err: errors.New("sample unavailable")}}}
+	if err := collectAndSend(context.Background(), fixedCollector{metrics: metrics, err: collectionErr}, server.Client(), server.URL, "test-agent-token-32-characters-long"); err != nil {
+		t.Fatalf("collectAndSend() error = %v; valid memory snapshot should still be sent", err)
+	}
+}
+
 func TestCollectAndSendDoesNotRetryClientErrors(t *testing.T) {
 	attempts := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -173,14 +200,17 @@ func TestCollectAndSendStopsRetryBackoffOnShutdown(t *testing.T) {
 	}
 }
 
-type fixedCollector struct{ metrics agent.Metrics }
+type fixedCollector struct {
+	metrics agent.Metrics
+	err     error
+}
 
-func (c fixedCollector) Collect(context.Context) (agent.Metrics, error) { return c.metrics, nil }
+func (c fixedCollector) Collect(context.Context) (agent.Metrics, error) { return c.metrics, c.err }
 
 func validAgentMetrics() agent.Metrics {
 	return agent.Metrics{
-		CPUUsagePercent: 20,
-		Memory: agent.MemoryUsage{
+		CPUUsagePercent: testPointer(20.0),
+		Memory: &agent.MemoryUsage{
 			TotalBytes: 1024, UsedBytes: 512, AvailableBytes: 512, UsedPercent: 50,
 		},
 		Disks: []agent.DiskUsage{{

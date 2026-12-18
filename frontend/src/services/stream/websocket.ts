@@ -17,19 +17,20 @@ function isFiniteNumber(value: unknown): value is number {
 }
 
 function isMetrics(value: unknown): value is Metrics {
-  if (!isRecord(value) || !isRecord(value.memory) || !Array.isArray(value.disks)) return false;
-  const memory = value.memory;
+  if (!isRecord(value) || (value.memory !== undefined && value.memory !== null && !isRecord(value.memory))
+    || (value.disks !== undefined && value.disks !== null && !Array.isArray(value.disks))) return false;
+  const memory = isRecord(value.memory) ? value.memory : undefined;
   return typeof value.hostname === 'string'
     && typeof value.os === 'string'
     && typeof value.timestamp === 'string'
     && Number.isFinite(Date.parse(value.timestamp))
-    && isFiniteNumber(value.cpu_usage_percent)
+    && (value.cpu_usage_percent === undefined || value.cpu_usage_percent === null || isFiniteNumber(value.cpu_usage_percent))
     && isFiniteNumber(value.uptime_seconds)
-    && isFiniteNumber(memory.total_bytes)
-    && isFiniteNumber(memory.used_bytes)
-    && isFiniteNumber(memory.available_bytes)
-    && isFiniteNumber(memory.used_percent)
-    && value.disks.every((disk) => isRecord(disk)
+    && (!memory || (isFiniteNumber(memory.total_bytes)
+      && isFiniteNumber(memory.used_bytes)
+      && isFiniteNumber(memory.available_bytes)
+      && isFiniteNumber(memory.used_percent)))
+    && (value.disks ?? []).every((disk) => isRecord(disk)
       && typeof disk.path === 'string'
       && typeof disk.filesystem === 'string'
       && isFiniteNumber(disk.total_bytes)

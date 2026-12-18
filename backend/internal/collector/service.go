@@ -15,6 +15,7 @@ import (
 )
 
 const maxInt64 = uint64(^uint64(0) >> 1)
+const maxGPUsPerHost = 64
 
 // ErrCacheMiss is returned when a requested entry does not exist in the cache.
 var ErrCacheMiss = errors.New("cache miss")
@@ -85,6 +86,9 @@ func (s *Service) Record(ctx context.Context, metrics agent.Metrics) error {
 	if err := Validate(metrics); err != nil {
 		return err
 	}
+	if metrics.Disks == nil {
+		metrics.Disks = make([]agent.DiskUsage, 0)
+	}
 	event, err := newMetricsCollectedEvent(metrics)
 	if err != nil {
 		return fmt.Errorf("create metric event: %w", err)
@@ -146,17 +150,80 @@ func Validate(metrics agent.Metrics) error {
 	if metrics.Timestamp.After(time.Now().Add(5 * time.Minute)) {
 		return &ValidationError{Field: "timestamp", Message: "must not be more than five minutes in the future"}
 	}
-	if err := validatePercent("cpu_usage_percent", metrics.CPUUsagePercent); err != nil {
-		return err
+	if metrics.CPUUsagePercent != nil {
+		if err := validatePercent("cpu_usage_percent", *metrics.CPUUsagePercent); err != nil {
+			return err
+		}
 	}
 	if metrics.UptimeSeconds > maxInt64 {
 		return &ValidationError{Field: "uptime_seconds", Message: "exceeds supported range"}
 	}
-	if err := validateMemory(metrics.Memory); err != nil {
-		return err
+	if metrics.Memory != nil {
+		if err := validateMemory(*metrics.Memory); err != nil {
+			return err
+		}
 	}
-	if len(metrics.Disks) == 0 {
-		return &ValidationError{Field: "disks", Message: "must contain at least one mounted filesystem"}
+	if metrics.CPUUsagePercent == nil && metrics.Memory == nil && len(metrics.Disks) == 0 && len(metrics.GPUs) == 0 {
+		return &ValidationError{Field: "metrics", Message: "must contain at least one resource reading"}
+	}
+	if len(metrics.GPUs) > maxGPUsPerHost {
+		return &ValidationError{Field: "gpus", Message: "exceeds the supported device count"}
+	}
+	gpuIDs := make(map[string]struct{}, len(metrics.GPUs))
+	gpuIndexes := make(map[int]struct{}, len(metrics.GPUs))
+	for index, gpu := range metrics.GPUs {
+		field := fmt.Sprintf("gpus[%d]", index)
+		if gpu.Index < 0 {
+			return &ValidationError{Field: field + ".index", Message: "must be non-negative"}
+		}
+		if _, exists := gpuIndexes[gpu.Index]; exists {
+			return &ValidationError{Field: field + ".index", Message: "must be unique"}
+		}
+		gpuIndexes[gpu.Index] = struct{}{}
+		if strings.TrimSpace(gpu.DeviceID) == "" || len(gpu.DeviceID) > 255 {
+			return &ValidationError{Field: field + ".device_id", Message: "must be between 1 and 255 characters"}
+		}
+		if _, exists := gpuIDs[gpu.DeviceID]; exists {
+			return &ValidationError{Field: field + ".device_id", Message: "must be unique"}
+		}
+		gpuIDs[gpu.DeviceID] = struct{}{}
+		for name, value := range map[string]string{"name": gpu.Name, "vendor": gpu.Vendor, "model": gpu.Model} {
+			if strings.TrimSpace(value) == "" || len(value) > 255 {
+				return &ValidationError{Field: field + "." + name, Message: "must be between 1 and 255 characters"}
+			}
+		}
+		if gpu.DeviceType != "" && gpu.DeviceType != "integrated" && gpu.DeviceType != "discrete" && gpu.DeviceType != "unknown" {
+			return &ValidationError{Field: field + ".device_type", Message: "must be integrated, discrete, or unknown"}
+		}
+		if gpu.MemoryType != "" && gpu.MemoryType != "shared" && gpu.MemoryType != "dedicated" {
+			return &ValidationError{Field: field + ".memory_type", Message: "must be shared or dedicated"}
+		}
+		if gpu.UtilizationPercent != nil {
+			if err := validatePercent(field+".utilization_percent", *gpu.UtilizationPercent); err != nil {
+				return err
+			}
+		}
+		if gpu.MemoryUsedBytes != nil && *gpu.MemoryUsedBytes > maxInt64 || gpu.MemoryTotalBytes != nil && *gpu.MemoryTotalBytes > maxInt64 {
+			return &ValidationError{Field: field + ".memory", Message: "exceeds the supported range"}
+		}
+		if gpu.MemoryUsedBytes != nil && gpu.MemoryTotalBytes != nil && *gpu.MemoryUsedBytes > *gpu.MemoryTotalBytes {
+			return &ValidationError{Field: field + ".memory_used_bytes", Message: "must not exceed memory_total_bytes"}
+		}
+		if gpu.TemperatureCelsius != nil {
+			if err := validateRange(field+".temperature_celsius", *gpu.TemperatureCelsius, -100, 300); err != nil {
+				return err
+			}
+		}
+		if gpu.PowerWatts != nil {
+			if err := validateRange(field+".power_watts", *gpu.PowerWatts, 0, 1_000_000); err != nil {
+				return err
+			}
+		}
+		if gpu.FanSpeedPercent != nil {
+			if err := validatePercent(field+".fan_speed_percent", *gpu.FanSpeedPercent); err != nil {
+				return err
+			}
+		}
 	}
 
 	paths := make(map[string]struct{}, len(metrics.Disks))
@@ -187,8 +254,12 @@ func validateMemory(memory agent.MemoryUsage) error {
 }
 
 func validatePercent(field string, value float64) error {
-	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 100 {
-		return &ValidationError{Field: field, Message: "must be a number between 0 and 100"}
+	return validateRange(field, value, 0, 100)
+}
+
+func validateRange(field string, value, minimum, maximum float64) error {
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < minimum || value > maximum {
+		return &ValidationError{Field: field, Message: "is outside the supported range"}
 	}
 	return nil
 }

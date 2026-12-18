@@ -7,7 +7,8 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(i === 0 ? 0 : 1)} ${UNITS[i]}`;
 }
 
-export function formatPercent(value: number): string {
+export function formatPercent(value: number | null | undefined): string {
+  if (value === undefined || value === null || !Number.isFinite(value)) return 'Unavailable';
   return `${value.toFixed(1)}%`;
 }
 

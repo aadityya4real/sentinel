@@ -23,6 +23,8 @@ coverage.html
 .env
 .env.local
 .env.*.local
+/backend/.env.agent-token
+/backend/.env.admin-password
 !.env.example
 !**/.env.example
 

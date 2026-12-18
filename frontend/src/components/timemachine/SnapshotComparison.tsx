@@ -46,15 +46,15 @@ export function SnapshotComparison({ snapshot }: SnapshotComparisonProps) {
             icon={<Cpu className="h-4 w-4 text-accent" />}
             label="CPU"
             value={formatPercent(m.cpu_usage_percent)}
-            accent={m.cpu_usage_percent > 80 ? 'text-rose-400' : undefined}
+            accent={m.cpu_usage_percent != null && m.cpu_usage_percent > 80 ? 'text-rose-400' : undefined}
           />
           <MetricRow
             icon={<MemoryStick className="h-4 w-4 text-accent" />}
             label="Memory"
-            value={`${formatPercent(m.memory.used_percent)} (${formatBytes(m.memory.used_bytes)})`}
-            accent={m.memory.used_percent > 85 ? 'text-amber-400' : undefined}
+            value={m.memory ? `${formatPercent(m.memory.used_percent)} (${formatBytes(m.memory.used_bytes)})` : 'Unavailable'}
+            accent={m.memory != null && m.memory.used_percent > 85 ? 'text-amber-400' : undefined}
           />
-          {m.disks.map((disk) => (
+          {(m.disks ?? []).map((disk) => (
             <MetricRow
               key={disk.path}
               icon={<HardDrive className="h-4 w-4 text-accent" />}

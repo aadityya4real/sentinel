@@ -43,12 +43,16 @@ func TestPostgreSQLIngestionRejectsConflictingDuplicateWithoutDivergence(t *test
 	}()
 
 	first := agent.Metrics{
-		CPUUsagePercent: 20,
-		Memory:          agent.MemoryUsage{TotalBytes: 1024, UsedBytes: 512, AvailableBytes: 512, UsedPercent: 50},
+		CPUUsagePercent: storagePointer(20.0),
+		Memory:          &agent.MemoryUsage{TotalBytes: 1024, UsedBytes: 512, AvailableBytes: 512, UsedPercent: 50},
 		Disks:           []agent.DiskUsage{{Path: "/", Filesystem: "testfs", TotalBytes: 1000, UsedBytes: 500, UsedPercent: 50}},
 		Hostname:        hostname,
 		OS:              "test-os",
 		Timestamp:       time.Now().UTC().Truncate(time.Microsecond),
+		GPUs: []agent.GPUUsage{
+			{Index: 0, DeviceID: "nvidia:GPU-test-0", Name: "Test GPU 0", Vendor: "nvidia", Model: "Test GPU 0"},
+			{Index: 1, DeviceID: "nvidia:GPU-test-1", Name: "Test GPU 1", Vendor: "nvidia", Model: "Test GPU 1"},
+		},
 	}
 	if err := store.StoreMetricAndEvent(ctx, first, metricEvent(first)); err != nil {
 		t.Fatalf("first ingestion: %v", err)
@@ -58,7 +62,7 @@ func TestPostgreSQLIngestionRejectsConflictingDuplicateWithoutDivergence(t *test
 	}
 
 	conflict := first
-	conflict.CPUUsagePercent = 90
+	conflict.CPUUsagePercent = storagePointer(90.0)
 	if err := store.StoreMetricAndEvent(ctx, conflict, metricEvent(conflict)); err == nil {
 		t.Fatal("conflicting duplicate was accepted")
 	}
@@ -73,8 +77,27 @@ func TestPostgreSQLIngestionRejectsConflictingDuplicateWithoutDivergence(t *test
 		FROM infrastructure_events WHERE subject_id=$1 AND event_type='infrastructure.metrics.collected'`, hostname).Scan(&eventCount, &eventCPU); err != nil {
 		t.Fatal(err)
 	}
-	if metricCount != 1 || eventCount != 1 || cpu != first.CPUUsagePercent || eventCPU != first.CPUUsagePercent {
-		t.Fatalf("stored metric/event diverged: rows=(%d,%d), cpu=(%v,%v)", metricCount, eventCount, cpu, eventCPU)
+	var gpuCount int
+	if err := db.Pool.QueryRow(ctx, `SELECT jsonb_array_length(gpus) FROM infrastructure_metrics WHERE hostname=$1`, hostname).Scan(&gpuCount); err != nil {
+		t.Fatal(err)
+	}
+	var eventGPU string
+	if err := db.Pool.QueryRow(ctx, `SELECT payload->'gpus'->0->>'device_id' FROM infrastructure_events WHERE subject_id=$1 AND event_type='infrastructure.metrics.collected'`, hostname).Scan(&eventGPU); err != nil {
+		t.Fatal(err)
+	}
+	if metricCount != 1 || eventCount != 1 || first.CPUUsagePercent == nil || cpu != *first.CPUUsagePercent || eventCPU != *first.CPUUsagePercent || gpuCount != 2 || eventGPU != "nvidia:GPU-test-0" {
+		t.Fatalf("stored metric/event diverged: rows=(%d,%d), cpu=(%v,%v), GPU count=%d device=%q", metricCount, eventCount, cpu, eventCPU, gpuCount, eventGPU)
+	}
+	dashboard, err := NewPostgreSQLDashboardRepository(db.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := dashboard.History(ctx, hostname, first.Timestamp.Add(-time.Second), first.Timestamp.Add(time.Second), 10)
+	if err != nil {
+		t.Fatalf("read GPU metric history: %v", err)
+	}
+	if len(history) != 1 || len(history[0].GPUs) != 2 || history[0].GPUs[0].DeviceID != "nvidia:GPU-test-0" || history[0].GPUs[1].DeviceID != "nvidia:GPU-test-1" {
+		t.Fatalf("historical GPU metrics = %+v, want both GPU-test devices in history", history)
 	}
 }
 

@@ -171,6 +171,39 @@ func TestParseTrustedProxies(t *testing.T) {
 	}
 }
 
+func TestParseExcludedHostnames(t *testing.T) {
+	hostnames := parseExcludedHostnames(" Collector-Integration-Test, event-store-integration-test, ,COLLECTOR-INTEGRATION-TEST ")
+	if len(hostnames) != 2 || hostnames[0] != "collector-integration-test" || hostnames[1] != "event-store-integration-test" {
+		t.Fatalf("excluded hostnames = %v, want normalized, unique entries", hostnames)
+	}
+	if got := parseExcludedHostnames(" , "); len(got) != 0 {
+		t.Fatalf("empty exclusion list = %v, want no exclusions", got)
+	}
+}
+
+func TestLoadReadsDashboardExcludedHostsFromEnvironment(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("APP_PORT", "8080")
+	t.Setenv("SENTINEL_API_TOKEN", strings.Repeat("t", 32))
+	t.Setenv("SENTINEL_ADMIN_PASSWORD", strings.Repeat("a", 32))
+	t.Setenv("SENTINEL_SESSION_TTL", "8h")
+	t.Setenv("SENTINEL_ALLOWED_ORIGINS", "")
+	t.Setenv("SENTINEL_TRUSTED_PROXIES", "")
+	t.Setenv("DATABASE_URL", "postgres://localhost/sentinel")
+	t.Setenv("REDIS_HOST", "localhost")
+	t.Setenv("REDIS_PORT", "6379")
+	t.Setenv("REDIS_PASSWORD", "")
+	t.Setenv("SENTINEL_DASHBOARD_EXCLUDED_HOSTS", "Fixture-A, fixture-b")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.DashboardExcludedHosts) != 2 || cfg.DashboardExcludedHosts[0] != "fixture-a" || cfg.DashboardExcludedHosts[1] != "fixture-b" {
+		t.Fatalf("DashboardExcludedHosts = %v, want normalized environment values", cfg.DashboardExcludedHosts)
+	}
+}
+
 func TestValidateRejectsPlaceholderAdminPasswordAndInvalidSessionTTL(t *testing.T) {
 	cfg := &Config{
 		Port: "8080", Environment: "development", APIToken: strings.Repeat("t", 32),

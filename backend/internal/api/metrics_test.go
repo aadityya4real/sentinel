@@ -15,6 +15,8 @@ import (
 	"go.uber.org/zap"
 )
 
+func apiPointer[T any](value T) *T { return &value }
+
 type recorderStub struct {
 	recorded agent.Metrics
 	err      error
@@ -38,6 +40,84 @@ func TestMetricsHandlerAcceptsValidPayload(t *testing.T) {
 	}
 	if recorder.recorded.Hostname != "node-01" {
 		t.Fatalf("hostname = %q, want node-01", recorder.recorded.Hostname)
+	}
+}
+
+func TestMetricsHandlerAcceptsAdditiveGPUPayload(t *testing.T) {
+	recorder := &recorderStub{}
+	handler, err := NewMetricsHandler(recorder, zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := validPayload(t)
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &document); err != nil {
+		t.Fatal(err)
+	}
+	document["gpus"] = json.RawMessage(`[{"index":0,"device_id":"nvidia:GPU-test","name":"Test GPU","vendor":"nvidia","model":"Test GPU"}]`)
+	payload, err = json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := executeRequest(t, handler, http.MethodPost, payload, "application/json")
+	if response.Code != http.StatusAccepted || len(recorder.recorded.GPUs) != 1 || recorder.recorded.GPUs[0].DeviceID != "nvidia:GPU-test" {
+		t.Fatalf("status=%d GPUs=%+v, want additive GPU payload accepted", response.Code, recorder.recorded.GPUs)
+	}
+}
+
+func TestMetricsHandlerAcceptsOlderPayloadWithoutGPUField(t *testing.T) {
+	recorder := &recorderStub{}
+	handler, err := NewMetricsHandler(recorder, zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(validPayload(t), &document); err != nil {
+		t.Fatal(err)
+	}
+	delete(document, "gpus")
+	payload, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := executeRequest(t, handler, http.MethodPost, payload, "application/json")
+	if response.Code != http.StatusAccepted || recorder.recorded.GPUs != nil {
+		t.Fatalf("status=%d GPUs=%v, want old agent payload accepted with omitted GPUs", response.Code, recorder.recorded.GPUs)
+	}
+}
+
+func TestMetricsHandlerAcceptsOptionalSystemReadings(t *testing.T) {
+	recorder := &recorderStub{}
+	handler, err := NewMetricsHandler(recorder, zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte(`{"hostname":"node-partial","os":"linux","uptime_seconds":20,"timestamp":"` + time.Now().UTC().Format(time.RFC3339Nano) + `","disks":[]}`)
+	response := executeRequest(t, handler, http.MethodPost, payload, "application/json")
+	if response.Code != http.StatusAccepted || recorder.recorded.CPUUsagePercent != nil || recorder.recorded.Memory != nil {
+		t.Fatalf("status=%d metrics=%+v, want partial payload decoded without fabricated CPU/memory", response.Code, recorder.recorded)
+	}
+}
+
+func TestMetricsHandlerAcceptsEmptyGPUArray(t *testing.T) {
+	recorder := &recorderStub{}
+	handler, err := NewMetricsHandler(recorder, zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := validPayload(t)
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &document); err != nil {
+		t.Fatal(err)
+	}
+	document["gpus"] = json.RawMessage(`[]`)
+	payload, err = json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := executeRequest(t, handler, http.MethodPost, payload, "application/json")
+	if response.Code != http.StatusAccepted || recorder.recorded.GPUs == nil || len(recorder.recorded.GPUs) != 0 {
+		t.Fatalf("status=%d GPUs=%v, want empty GPU array accepted", response.Code, recorder.recorded.GPUs)
 	}
 }
 
@@ -101,8 +181,8 @@ func executeRequest(t *testing.T, handler http.Handler, method string, body []by
 func validPayload(t *testing.T) []byte {
 	t.Helper()
 	payload, err := json.Marshal(agent.Metrics{
-		CPUUsagePercent: 20,
-		Memory: agent.MemoryUsage{
+		CPUUsagePercent: apiPointer(20.0),
+		Memory: &agent.MemoryUsage{
 			TotalBytes:     1024,
 			UsedBytes:      512,
 			AvailableBytes: 512,

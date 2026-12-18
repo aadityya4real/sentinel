@@ -16,8 +16,8 @@ type Overview struct {
 	TotalHosts                int64      `json:"total_hosts"`
 	ActiveHosts               int64      `json:"active_hosts"`
 	ActiveWithinSeconds       int64      `json:"active_within_seconds"`
-	AverageCPUUsagePercent    float64    `json:"average_cpu_usage_percent"`
-	AverageMemoryUsagePercent float64    `json:"average_memory_usage_percent"`
+	AverageCPUUsagePercent    *float64   `json:"average_cpu_usage_percent,omitempty"`
+	AverageMemoryUsagePercent *float64   `json:"average_memory_usage_percent,omitempty"`
 	LatestMetricAt            *time.Time `json:"latest_metric_at,omitempty"`
 }
 

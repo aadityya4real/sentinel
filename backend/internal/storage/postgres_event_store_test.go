@@ -1,12 +1,61 @@
 package storage
 
 import (
+	"context"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aadityya4real/sentinel/backend/internal/database"
 	"github.com/aadityya4real/sentinel/backend/internal/eventstore"
 )
+
+func TestPostgreSQLEventAppendRejectsConflictingDuplicateKey(t *testing.T) {
+	connectionString := os.Getenv("SENTINEL_TEST_DATABASE_URL")
+	if connectionString == "" {
+		t.Skip("SENTINEL_TEST_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	db, err := database.New(ctx, connectionString)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.ApplyMigrations(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	key := fmt.Sprintf("event-store-idempotency-%d", time.Now().UnixNano())
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cleanupCancel()
+		_, _ = db.Pool.Exec(cleanupCtx, "DELETE FROM infrastructure_events WHERE event_key=$1", key)
+	}()
+	store, err := NewPostgreSQLEventStore(db.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := eventstore.NewEvent{Key: key, Type: "test.event", SubjectType: "host", SubjectID: "fixture", OccurredAt: time.Now().UTC().Truncate(time.Microsecond), Payload: []byte(`{"value":1}`)}
+	first, err := store.Append(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry := base
+	retry.Payload = []byte(`{ "value" : 1 }`)
+	second, err := store.Append(ctx, retry)
+	if err != nil || second.ID != first.ID {
+		t.Fatalf("identical retry returned (%d, %v), original ID %d", second.ID, err, first.ID)
+	}
+	conflict := base
+	conflict.Payload = []byte(`{"value":2}`)
+	if _, err := store.Append(ctx, conflict); err == nil {
+		t.Fatal("conflicting event data was accepted for an existing immutable key")
+	}
+}
 
 func TestEventListQueriesUseExplicitStableOrderAndCursor(t *testing.T) {
 	stamp := time.Date(2026, 10, 4, 14, 30, 0, 0, time.UTC)

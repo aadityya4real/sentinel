@@ -52,13 +52,24 @@ func (s *PostgreSQLEventStore) Append(ctx context.Context, event eventstore.NewE
 		return eventstore.Event{}, fmt.Errorf("append infrastructure event: %w", err)
 	}
 
-	stored, err = scanEvent(s.pool.QueryRow(ctx, `
-		SELECT id, event_key, event_type, subject_type, subject_id, occurred_at, recorded_at, payload
+	var payload []byte
+	var matches bool
+	row := s.pool.QueryRow(ctx, `
+		SELECT id, event_key, event_type, subject_type, subject_id, occurred_at, recorded_at, payload,
+			event_type = $2 AND subject_type = $3 AND subject_id = $4 AND occurred_at = $5 AND payload = $6::jsonb
 		FROM infrastructure_events
-		WHERE event_key = $1`, event.Key))
-	if err != nil {
+		WHERE event_key = $1`, event.Key, event.Type, event.SubjectType, event.SubjectID, event.OccurredAt, event.Payload)
+	if err := row.Scan(&stored.ID, &stored.Key, &stored.Type, &stored.SubjectType, &stored.SubjectID,
+		&stored.OccurredAt, &stored.RecordedAt, &payload, &matches); err != nil {
 		return eventstore.Event{}, fmt.Errorf("read existing infrastructure event: %w", err)
 	}
+	if !matches {
+		return eventstore.Event{}, fmt.Errorf("event key conflicts with different immutable data")
+	}
+	if !json.Valid(payload) {
+		return eventstore.Event{}, fmt.Errorf("stored event payload is not valid JSON")
+	}
+	stored.Payload = append(stored.Payload[:0], payload...)
 
 	return stored, nil
 }

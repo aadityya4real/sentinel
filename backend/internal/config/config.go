@@ -15,20 +15,21 @@ import (
 
 // Config contains the runtime configuration required by the Sentinel server.
 type Config struct {
-	Port           string
-	Environment    string
-	APIToken       string
-	AdminPassword  string
-	SessionTTL     time.Duration
-	TrustedProxies []netip.Prefix
-	AllowedOrigins []string
-	DatabaseURL    string
-	RedisAddress   string
-	RedisPassword  string
-	AIEnabled      bool
-	AIBaseURL      string
-	AIAPIKey       string
-	AIModel        string
+	Port                   string
+	Environment            string
+	APIToken               string
+	AdminPassword          string
+	SessionTTL             time.Duration
+	TrustedProxies         []netip.Prefix
+	AllowedOrigins         []string
+	DashboardExcludedHosts []string
+	DatabaseURL            string
+	RedisAddress           string
+	RedisPassword          string
+	AIEnabled              bool
+	AIBaseURL              string
+	AIAPIKey               string
+	AIModel                string
 }
 
 // Load reads server configuration from environment variables and applies safe local defaults.
@@ -37,6 +38,7 @@ func Load() (*Config, error) {
 	v.SetDefault("port", "8080")
 	v.SetDefault("app_env", "development")
 	v.SetDefault("sentinel_session_ttl", "8h")
+	v.SetDefault("sentinel_dashboard_excluded_hosts", "")
 	v.SetDefault("postgres_host", "localhost")
 	v.SetDefault("postgres_port", "5432")
 	v.SetDefault("postgres_user", "sentinel")
@@ -52,27 +54,28 @@ func Load() (*Config, error) {
 	v.AutomaticEnv()
 
 	for key, names := range map[string][]string{
-		"port":                     {"APP_PORT", "PORT"},
-		"app_env":                  {"APP_ENV"},
-		"sentinel_api_token":       {"SENTINEL_API_TOKEN"},
-		"sentinel_admin_password":  {"SENTINEL_ADMIN_PASSWORD"},
-		"sentinel_session_ttl":     {"SENTINEL_SESSION_TTL"},
-		"sentinel_trusted_proxies": {"SENTINEL_TRUSTED_PROXIES"},
-		"sentinel_allowed_origins": {"SENTINEL_ALLOWED_ORIGINS"},
-		"database_url":             {"DATABASE_URL"},
-		"postgres_host":            {"POSTGRES_HOST"},
-		"postgres_port":            {"POSTGRES_PORT"},
-		"postgres_user":            {"POSTGRES_USER"},
-		"postgres_password":        {"POSTGRES_PASSWORD"},
-		"postgres_db":              {"POSTGRES_DB"},
-		"postgres_sslmode":         {"POSTGRES_SSLMODE"},
-		"redis_host":               {"REDIS_HOST"},
-		"redis_port":               {"REDIS_PORT"},
-		"redis_password":           {"REDIS_PASSWORD"},
-		"ai_enabled":               {"AI_ENABLED"},
-		"ai_base_url":              {"AI_BASE_URL"},
-		"ai_api_key":               {"AI_API_KEY"},
-		"ai_model":                 {"AI_MODEL"},
+		"port":                              {"APP_PORT", "PORT"},
+		"app_env":                           {"APP_ENV"},
+		"sentinel_api_token":                {"SENTINEL_API_TOKEN"},
+		"sentinel_admin_password":           {"SENTINEL_ADMIN_PASSWORD"},
+		"sentinel_session_ttl":              {"SENTINEL_SESSION_TTL"},
+		"sentinel_trusted_proxies":          {"SENTINEL_TRUSTED_PROXIES"},
+		"sentinel_allowed_origins":          {"SENTINEL_ALLOWED_ORIGINS"},
+		"sentinel_dashboard_excluded_hosts": {"SENTINEL_DASHBOARD_EXCLUDED_HOSTS"},
+		"database_url":                      {"DATABASE_URL"},
+		"postgres_host":                     {"POSTGRES_HOST"},
+		"postgres_port":                     {"POSTGRES_PORT"},
+		"postgres_user":                     {"POSTGRES_USER"},
+		"postgres_password":                 {"POSTGRES_PASSWORD"},
+		"postgres_db":                       {"POSTGRES_DB"},
+		"postgres_sslmode":                  {"POSTGRES_SSLMODE"},
+		"redis_host":                        {"REDIS_HOST"},
+		"redis_port":                        {"REDIS_PORT"},
+		"redis_password":                    {"REDIS_PASSWORD"},
+		"ai_enabled":                        {"AI_ENABLED"},
+		"ai_base_url":                       {"AI_BASE_URL"},
+		"ai_api_key":                        {"AI_API_KEY"},
+		"ai_model":                          {"AI_MODEL"},
 	} {
 		if err := v.BindEnv(append([]string{key}, names...)...); err != nil {
 			return nil, fmt.Errorf("bind configuration for %q: %w", key, err)
@@ -110,25 +113,47 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{
-		Port:           v.GetString("port"),
-		Environment:    environment,
-		APIToken:       v.GetString("sentinel_api_token"),
-		AdminPassword:  v.GetString("sentinel_admin_password"),
-		SessionTTL:     sessionTTL,
-		TrustedProxies: trustedProxies,
-		AllowedOrigins: origins,
-		DatabaseURL:    databaseURL,
-		RedisAddress:   net.JoinHostPort(v.GetString("redis_host"), v.GetString("redis_port")),
-		RedisPassword:  v.GetString("redis_password"),
-		AIEnabled:      v.GetBool("ai_enabled"),
-		AIBaseURL:      v.GetString("ai_base_url"),
-		AIAPIKey:       v.GetString("ai_api_key"),
-		AIModel:        v.GetString("ai_model"),
+		Port:                   v.GetString("port"),
+		Environment:            environment,
+		APIToken:               v.GetString("sentinel_api_token"),
+		AdminPassword:          v.GetString("sentinel_admin_password"),
+		SessionTTL:             sessionTTL,
+		TrustedProxies:         trustedProxies,
+		AllowedOrigins:         origins,
+		DashboardExcludedHosts: parseExcludedHostnames(v.GetString("sentinel_dashboard_excluded_hosts")),
+		DatabaseURL:            databaseURL,
+		RedisAddress:           net.JoinHostPort(v.GetString("redis_host"), v.GetString("redis_port")),
+		RedisPassword:          v.GetString("redis_password"),
+		AIEnabled:              v.GetBool("ai_enabled"),
+		AIBaseURL:              v.GetString("ai_base_url"),
+		AIAPIKey:               v.GetString("ai_api_key"),
+		AIModel:                v.GetString("ai_model"),
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
 	return cfg, nil
+}
+
+func parseExcludedHostnames(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+
+	seen := make(map[string]struct{})
+	hostnames := make([]string, 0)
+	for _, part := range strings.Split(raw, ",") {
+		hostname := strings.ToLower(strings.TrimSpace(part))
+		if hostname == "" {
+			continue
+		}
+		if _, exists := seen[hostname]; exists {
+			continue
+		}
+		seen[hostname] = struct{}{}
+		hostnames = append(hostnames, hostname)
+	}
+	return hostnames
 }
 
 // Validate ensures the configuration contains all values required to start the server.

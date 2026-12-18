@@ -22,21 +22,38 @@ export interface MemoryUsage {
 }
 
 export interface Metrics {
-  cpu_usage_percent: number;
-  memory: MemoryUsage;
-  disks: DiskUsage[];
+  cpu_usage_percent?: number | null;
+  memory?: MemoryUsage | null;
+  disks?: DiskUsage[] | null;
+  gpus?: GPUUsage[];
   hostname: string;
   os: string;
   uptime_seconds: number;
   timestamp: string;
 }
 
+export interface GPUUsage {
+  index: number;
+  device_id: string;
+  name: string;
+  vendor: string;
+  model: string;
+  device_type?: 'integrated' | 'discrete' | 'unknown';
+  memory_type?: 'shared' | 'dedicated';
+  utilization_percent?: number;
+  memory_used_bytes?: number;
+  memory_total_bytes?: number;
+  temperature_celsius?: number;
+  power_watts?: number;
+  fan_speed_percent?: number;
+}
+
 export interface Overview {
   total_hosts: number;
   active_hosts: number;
   active_within_seconds: number;
-  average_cpu_usage_percent: number;
-  average_memory_usage_percent: number;
+  average_cpu_usage_percent?: number | null;
+  average_memory_usage_percent?: number | null;
   latest_metric_at?: string;
 }
 

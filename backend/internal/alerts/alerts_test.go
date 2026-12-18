@@ -7,6 +7,8 @@ import (
 	"github.com/aadityya4real/sentinel/backend/internal/agent"
 )
 
+func pointer[T any](value T) *T { return &value }
+
 func TestEvaluator_CPUAlerts(t *testing.T) {
 	eval, err := NewEvaluator(DefaultThresholds())
 	if err != nil {
@@ -64,7 +66,7 @@ func TestEvaluator_CPUAlerts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := agent.Metrics{
 				Hostname:        "node-test",
-				CPUUsagePercent: tt.cpuPercent,
+				CPUUsagePercent: pointer(tt.cpuPercent),
 				Timestamp:       time.Now(),
 			}
 			alerts := eval.Evaluate(m)
@@ -147,7 +149,7 @@ func TestEvaluator_MemoryAlerts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := agent.Metrics{
 				Hostname: "node-test",
-				Memory: agent.MemoryUsage{
+				Memory: &agent.MemoryUsage{
 					UsedPercent: tt.memPercent,
 				},
 				Timestamp: time.Now(),
@@ -175,6 +177,31 @@ func TestEvaluator_MemoryAlerts(t *testing.T) {
 			}
 			if alert.MetricValue != tt.memPercent {
 				t.Errorf("alert.MetricValue = %v, want %v", alert.MetricValue, tt.memPercent)
+			}
+		})
+	}
+}
+
+func TestEvaluatorSkipsUnavailableCPUAndMemory(t *testing.T) {
+	eval, err := NewEvaluator(DefaultThresholds())
+	if err != nil {
+		t.Fatal(err)
+	}
+	validCPU := 0.0
+	validMemory := &agent.MemoryUsage{UsedPercent: 0}
+	for _, test := range []struct {
+		name string
+		cpu  *float64
+		mem  *agent.MemoryUsage
+	}{
+		{name: "CPU unavailable, memory valid", mem: validMemory},
+		{name: "memory unavailable, CPU valid", cpu: &validCPU},
+		{name: "both unavailable"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			alerts := eval.Evaluate(agent.Metrics{Hostname: "partial-host", CPUUsagePercent: test.cpu, Memory: test.mem})
+			if len(alerts) != 0 {
+				t.Fatalf("missing readings triggered alerts: %+v", alerts)
 			}
 		})
 	}

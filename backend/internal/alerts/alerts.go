@@ -31,15 +31,15 @@ const (
 
 // Alert represents a threshold violation detected in a metric snapshot.
 type Alert struct {
-	ID          int64     `json:"id"`
-	Hostname    string    `json:"hostname"`
-	Kind        Kind      `json:"kind"`
-	Severity    Severity  `json:"severity"`
-	Message     string    `json:"message"`
-	MetricValue float64   `json:"metric_value"`
-	Threshold   float64   `json:"threshold"`
-	Path        string    `json:"path,omitempty"` // populated for disk alerts
-	TriggeredAt time.Time `json:"triggered_at"`
+	ID          int64      `json:"id"`
+	Hostname    string     `json:"hostname"`
+	Kind        Kind       `json:"kind"`
+	Severity    Severity   `json:"severity"`
+	Message     string     `json:"message"`
+	MetricValue float64    `json:"metric_value"`
+	Threshold   float64    `json:"threshold"`
+	Path        string     `json:"path,omitempty"` // populated for disk alerts
+	TriggeredAt time.Time  `json:"triggered_at"`
 	ResolvedAt  *time.Time `json:"resolved_at,omitempty"`
 }
 
@@ -81,8 +81,8 @@ func DefaultThresholds() Thresholds {
 // that warning thresholds are strictly below their critical counterparts.
 func (t Thresholds) Validate() error {
 	type check struct {
-		name    string
-		warning float64
+		name     string
+		warning  float64
 		critical float64
 	}
 	for _, c := range []check{
@@ -147,50 +147,57 @@ func (e *Evaluator) Evaluate(metrics agent.Metrics) []NewAlert {
 	var triggered []NewAlert
 	now := time.Now().UTC()
 
-	// CPU check.
-	if cpu := metrics.CPUUsagePercent; cpu >= e.thresholds.CPUCritical {
-		triggered = append(triggered, NewAlert{
-			Hostname:    metrics.Hostname,
-			Kind:        KindCPU,
-			Severity:    SeverityCritical,
-			Message:     fmt.Sprintf("CPU usage is critical: %.1f%% (threshold %.0f%%)", cpu, e.thresholds.CPUCritical),
-			MetricValue: cpu,
-			Threshold:   e.thresholds.CPUCritical,
-			TriggeredAt: now,
-		})
-	} else if cpu >= e.thresholds.CPUWarning {
-		triggered = append(triggered, NewAlert{
-			Hostname:    metrics.Hostname,
-			Kind:        KindCPU,
-			Severity:    SeverityWarning,
-			Message:     fmt.Sprintf("CPU usage is elevated: %.1f%% (threshold %.0f%%)", cpu, e.thresholds.CPUWarning),
-			MetricValue: cpu,
-			Threshold:   e.thresholds.CPUWarning,
-			TriggeredAt: now,
-		})
+	// CPU and memory checks are skipped when their collectors did not provide
+	// readings; an unavailable value must not be interpreted as zero.
+	if metrics.CPUUsagePercent != nil {
+		cpu := *metrics.CPUUsagePercent
+		if cpu >= e.thresholds.CPUCritical {
+			triggered = append(triggered, NewAlert{
+				Hostname:    metrics.Hostname,
+				Kind:        KindCPU,
+				Severity:    SeverityCritical,
+				Message:     fmt.Sprintf("CPU usage is critical: %.1f%% (threshold %.0f%%)", cpu, e.thresholds.CPUCritical),
+				MetricValue: cpu,
+				Threshold:   e.thresholds.CPUCritical,
+				TriggeredAt: now,
+			})
+		} else if cpu >= e.thresholds.CPUWarning {
+			triggered = append(triggered, NewAlert{
+				Hostname:    metrics.Hostname,
+				Kind:        KindCPU,
+				Severity:    SeverityWarning,
+				Message:     fmt.Sprintf("CPU usage is elevated: %.1f%% (threshold %.0f%%)", cpu, e.thresholds.CPUWarning),
+				MetricValue: cpu,
+				Threshold:   e.thresholds.CPUWarning,
+				TriggeredAt: now,
+			})
+		}
 	}
 
 	// Memory check.
-	if mem := metrics.Memory.UsedPercent; mem >= e.thresholds.MemoryCritical {
-		triggered = append(triggered, NewAlert{
-			Hostname:    metrics.Hostname,
-			Kind:        KindMemory,
-			Severity:    SeverityCritical,
-			Message:     fmt.Sprintf("Memory usage is critical: %.1f%% (threshold %.0f%%)", mem, e.thresholds.MemoryCritical),
-			MetricValue: mem,
-			Threshold:   e.thresholds.MemoryCritical,
-			TriggeredAt: now,
-		})
-	} else if mem >= e.thresholds.MemoryWarning {
-		triggered = append(triggered, NewAlert{
-			Hostname:    metrics.Hostname,
-			Kind:        KindMemory,
-			Severity:    SeverityWarning,
-			Message:     fmt.Sprintf("Memory usage is elevated: %.1f%% (threshold %.0f%%)", mem, e.thresholds.MemoryWarning),
-			MetricValue: mem,
-			Threshold:   e.thresholds.MemoryWarning,
-			TriggeredAt: now,
-		})
+	if metrics.Memory != nil {
+		mem := metrics.Memory.UsedPercent
+		if mem >= e.thresholds.MemoryCritical {
+			triggered = append(triggered, NewAlert{
+				Hostname:    metrics.Hostname,
+				Kind:        KindMemory,
+				Severity:    SeverityCritical,
+				Message:     fmt.Sprintf("Memory usage is critical: %.1f%% (threshold %.0f%%)", mem, e.thresholds.MemoryCritical),
+				MetricValue: mem,
+				Threshold:   e.thresholds.MemoryCritical,
+				TriggeredAt: now,
+			})
+		} else if mem >= e.thresholds.MemoryWarning {
+			triggered = append(triggered, NewAlert{
+				Hostname:    metrics.Hostname,
+				Kind:        KindMemory,
+				Severity:    SeverityWarning,
+				Message:     fmt.Sprintf("Memory usage is elevated: %.1f%% (threshold %.0f%%)", mem, e.thresholds.MemoryWarning),
+				MetricValue: mem,
+				Threshold:   e.thresholds.MemoryWarning,
+				TriggeredAt: now,
+			})
+		}
 	}
 
 	// Disk checks — one alert per partition that crosses a threshold.

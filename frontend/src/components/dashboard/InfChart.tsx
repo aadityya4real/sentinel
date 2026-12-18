@@ -3,16 +3,17 @@ import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianG
 
 interface InfChartProps {
   title: string;
-  data: { timestamp: string; value: number }[];
+  data: { timestamp: string; value: number; detail?: string }[];
   color: string;
   unit: string;
+  subtitle?: string;
   isLoading?: boolean;
   emptyMessage?: string;
 }
 
 interface ChartTooltipProps {
   active?: boolean;
-  payload?: Array<{ value: number }>;
+  payload?: Array<{ value: number; payload?: { detail?: string } }>;
   label?: string;
   unit: string;
 }
@@ -22,6 +23,9 @@ function ChartTooltip({ active, payload, label, unit }: ChartTooltipProps) {
   return (
     <div className="rounded-lg border border-line bg-surface px-3 py-2 shadow-card">
       <p className="text-xs text-text-muted">{label}</p>
+      {payload[0].payload?.detail && (
+        <p className="text-xs text-text-secondary">{payload[0].payload.detail}</p>
+      )}
       <p className="text-sm font-medium text-text-primary">
         {payload[0].value.toFixed(1)}{unit}
       </p>
@@ -34,7 +38,7 @@ function yDomain(data: { value: number }[]) {
   return [0, Math.min(100, Math.ceil(maxVal / 10) * 10 + 10)] as [number, number];
 }
 
-export function InfChart({ title, data, color, unit, isLoading, emptyMessage = 'No data yet' }: InfChartProps) {
+export function InfChart({ title, data, color, unit, subtitle, isLoading, emptyMessage = 'No data yet' }: InfChartProps) {
   const gradientId = `chart-${title.replace(/\s+/g, '_')}`;
   const domain = yDomain(data);
 
@@ -64,7 +68,7 @@ export function InfChart({ title, data, color, unit, isLoading, emptyMessage = '
       className="card p-4 sm:p-5"
     >
       <div className="mb-4 flex items-start justify-between">
-        <div><h3 className="text-sm font-semibold text-text-primary">{title}</h3><p className="mt-1 text-[11px] text-text-muted">Recent telemetry</p></div>
+        <div><h3 className="text-sm font-semibold text-text-primary">{title}</h3><p className="mt-1 text-[11px] text-text-muted">{subtitle ?? 'Recent telemetry'}</p></div>
         <span className="rounded-lg bg-elevated px-2 py-1 text-[10px] font-medium text-text-secondary">Last samples</span>
       </div>
       <div className="h-[210px]">

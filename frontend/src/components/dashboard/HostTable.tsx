@@ -8,6 +8,7 @@ import { TableSkeleton } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Card } from '@/components/ui/Card';
 import { formatPercent, formatRelativeTime } from '@/lib/format';
+import { selectPrimaryDisk } from '@/lib/disk';
 import type { HostSnapshot } from '@/types/api';
 
 type SortKey = 'hostname' | 'cpu_usage_percent' | 'memory.used_percent' | 'status';
@@ -32,8 +33,8 @@ export function HostTable({ hosts, isLoading }: Props) {
     }
 
     result.sort((a, b) => {
-      let av: string | number;
-      let bv: string | number;
+      let av: string | number | undefined;
+      let bv: string | number | undefined;
 
       switch (sortKey) {
         case 'hostname':
@@ -41,12 +42,12 @@ export function HostTable({ hosts, isLoading }: Props) {
           bv = b.metrics.hostname.toLowerCase();
           break;
         case 'cpu_usage_percent':
-          av = a.metrics.cpu_usage_percent;
-          bv = b.metrics.cpu_usage_percent;
+          av = a.metrics.cpu_usage_percent ?? undefined;
+          bv = b.metrics.cpu_usage_percent ?? undefined;
           break;
         case 'memory.used_percent':
-          av = a.metrics.memory.used_percent;
-          bv = b.metrics.memory.used_percent;
+          av = a.metrics.memory?.used_percent;
+          bv = b.metrics.memory?.used_percent;
           break;
         case 'status':
           av = a.status === 'active' ? 1 : 0;
@@ -56,6 +57,10 @@ export function HostTable({ hosts, isLoading }: Props) {
           return 0;
       }
 
+      if (av === undefined || bv === undefined) {
+        if (av === undefined && bv === undefined) return 0;
+        return av === undefined ? 1 : -1;
+      }
       if (typeof av === 'string' && typeof bv === 'string') {
         return sortDir === 'asc' ? av.localeCompare(bv) : bv.localeCompare(av);
       }
@@ -127,7 +132,7 @@ export function HostTable({ hosts, isLoading }: Props) {
               <SortableHeader label="Memory" onClick={() => handleSort('memory.used_percent')} active={sortKey === 'memory.used_percent'}>
                 <SortIcon col="memory.used_percent" current={sortKey} dir={sortDir} />
               </SortableHeader>
-              <th className="px-5 py-2.5 text-xs font-medium text-text-muted uppercase tracking-wider">Disk</th>
+              <th className="px-5 py-2.5 text-xs font-medium text-text-muted uppercase tracking-wider">Primary disk</th>
               <SortableHeader label="Status" onClick={() => handleSort('status')} active={sortKey === 'status'}>
                 <SortIcon col="status" current={sortKey} dir={sortDir} />
               </SortableHeader>
@@ -136,27 +141,36 @@ export function HostTable({ hosts, isLoading }: Props) {
             </tr>
           </thead>
           <tbody>
-            {filteredAndSorted.map((host, i) => (
-              <motion.tr
-                key={host.metrics.hostname}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: Math.min(i * 0.02, 0.2) }}
-                className="group border-b border-line/50 last:border-0 hover:bg-elevated/50 transition-colors"
-              >
+            {filteredAndSorted.map((host, i) => {
+              const disk = selectPrimaryDisk(host.metrics.disks ?? []);
+              return (
+                <motion.tr
+                  key={host.metrics.hostname}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ delay: Math.min(i * 0.02, 0.2) }}
+                  className="group border-b border-line/50 last:border-0 hover:bg-elevated/50 transition-colors"
+                >
                 <td className="px-5 py-3 font-medium text-text-primary">{host.metrics.hostname}</td>
                 <td className="px-5 py-3 text-text-secondary">{host.metrics.os}</td>
                 <td className="px-5 py-2.5">
-                  <span className={cn('tabular-nums', host.metrics.cpu_usage_percent > 80 ? 'text-rose-500' : 'text-text-secondary')}>
+                  <span className={cn('tabular-nums', host.metrics.cpu_usage_percent != null && host.metrics.cpu_usage_percent > 80 ? 'text-rose-500' : 'text-text-secondary')}>
                     {formatPercent(host.metrics.cpu_usage_percent)}
                   </span>
                 </td>
                 <td className="px-5 py-2.5">
-                  <span className={cn('tabular-nums', host.metrics.memory.used_percent > 85 ? 'text-amber-500' : 'text-text-secondary')}>
-                    {formatPercent(host.metrics.memory.used_percent)}
+                  <span className={cn('tabular-nums', host.metrics.memory != null && host.metrics.memory.used_percent > 85 ? 'text-amber-500' : 'text-text-secondary')}>
+                    {formatPercent(host.metrics.memory?.used_percent)}
                   </span>
                 </td>
-                <td className="px-5 py-3 tabular-nums text-text-secondary">{host.metrics.disks[0] ? formatPercent(host.metrics.disks[0].used_percent) : '—'}</td>
+                <td className="px-5 py-3 text-text-secondary">
+                  {disk ? (
+                    <div className="min-w-28">
+                      <div className="font-mono text-xs text-text-primary">Mount {disk.path}</div>
+                      <div className="text-[11px] text-text-muted">{disk.filesystem} · {formatPercent(disk.used_percent)} used</div>
+                    </div>
+                  ) : '—'}
+                </td>
                 <td className="px-5 py-2.5">
                   <Badge variant={statusVariant(host.status)}>{host.status === 'active' ? 'Active' : 'Stale'}</Badge>
                 </td>
@@ -169,8 +183,9 @@ export function HostTable({ hosts, isLoading }: Props) {
                     View <ExternalLink className="h-3 w-3" />
                   </Link>
                 </td>
-              </motion.tr>
-            ))}
+                </motion.tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

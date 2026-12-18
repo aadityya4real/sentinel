@@ -15,11 +15,11 @@ export async function withMockFallback<T>(
       return mockGenerator();
     }
     return data;
-  } catch {
+  } catch (error) {
     if (config.enabled) {
       return mockGenerator();
     }
-    throw new Error('Backend unavailable and mock data is disabled');
+    throw error;
   }
 }
 
@@ -30,10 +30,10 @@ export async function withMockMutationFallback<T>(
 ): Promise<T> {
   try {
     return await realFetcher();
-  } catch {
+  } catch (error) {
     if (config.enabled) {
       return mockGenerator();
     }
-    throw new Error('Backend unavailable and mock data is disabled');
+    throw error;
   }
 }

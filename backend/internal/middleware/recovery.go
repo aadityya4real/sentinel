@@ -17,10 +17,14 @@ func Recovery(logger *zap.Logger) func(http.Handler) http.Handler {
 			defer func() {
 				if rec := recover(); rec != nil {
 					logger.Error("panic recovered",
-						zap.Any("panic", rec),
+						// Panic messages may include request payloads or credentials;
+						// log the value's type and stack without serializing the value.
+						zap.String("panic_type", fmt.Sprintf("%T", rec)),
 						zap.ByteString("stack", debug.Stack()),
 					)
-					http.Error(writer, fmt.Sprintf("internal server error: %v", rec), http.StatusInternalServerError)
+					// Panic values can contain request data or credentials. Keep the
+					// detailed cause in server logs and return a generic client error.
+					http.Error(writer, "internal server error", http.StatusInternalServerError)
 				}
 			}()
 			next.ServeHTTP(writer, request)

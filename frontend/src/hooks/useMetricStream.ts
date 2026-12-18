@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { MetricStream } from '@/services/stream/websocket';
 import type { StreamState } from '@/services/stream/types';
 import type { Metrics, HostsPage } from '@/types/api';
+import { appendLatestMetric, updateHostsPageFromMetric } from '@/lib/liveMetrics';
 
 const BUFFER_SIZE = 60;
 let sharedStream: MetricStream | null = null;
@@ -54,21 +55,17 @@ export function useMetricStream(): MetricStreamResult {
     });
 
     const offMetric = stream.subscribe((metrics) => {
-      const next = [...bufferRef.current, metrics].slice(-BUFFER_SIZE);
+      const previous = queryClient.getQueryData<HostsPage>(['dashboard', 'hosts', 100]);
+      const updatedHosts = previous ? updateHostsPageFromMetric(previous, metrics) : undefined;
+      if (previous && updatedHosts === previous) return;
+
+      const next = appendLatestMetric(bufferRef.current, metrics, BUFFER_SIZE);
+      if (next === bufferRef.current) return;
       bufferRef.current = next;
       setBuffer(next);
 
-      const previous = queryClient.getQueryData<HostsPage>(['dashboard', 'hosts', 100]);
-      if (previous) {
-        const hosts = previous.hosts.map((h) =>
-          h.metrics.hostname === metrics.hostname
-            ? { ...h, metrics, status: 'active' as const }
-            : h,
-        );
-        if (!hosts.some((h) => h.metrics.hostname === metrics.hostname)) {
-          hosts.unshift({ metrics, status: 'active' });
-        }
-        queryClient.setQueryData(['dashboard', 'hosts', 100], { ...previous, hosts });
+      if (updatedHosts) {
+        queryClient.setQueryData(['dashboard', 'hosts', 100], updatedHosts);
       }
     });
 
